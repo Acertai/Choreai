@@ -1,0 +1,72 @@
+import jpeg from 'npm:jpeg-js@0.4.4';
+import { adminClient, signedInUser } from '../_shared/supabase.ts';
+
+const maxPhotoBytes = 600 * 1024;
+const maxRequestBytes = (maxPhotoBytes * 4) / 3 + 4096;
+const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
+
+async function readSmallJson(request: Request) {
+  const reader = request.body?.getReader();
+  if (!reader) return null;
+  const decoder = new TextDecoder();
+  let total = 0;
+  let text = '';
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > maxRequestBytes) {
+      await reader.cancel();
+      return null;
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  return JSON.parse(text + decoder.decode()) as { assignmentId?: unknown; photo?: unknown } | null;
+}
+
+function isJpeg(base64: string) {
+  if (base64.length > (maxPhotoBytes * 4) / 3 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) return false;
+  const binary = atob(base64);
+  if (binary.length < 4 || binary.length > maxPhotoBytes) return false;
+  const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return false;
+  const image = jpeg.decode(bytes, {
+    useTArray: true,
+    formatAsRGBA: false,
+    tolerantDecoding: false,
+    maxResolutionInMP: 3,
+    maxMemoryUsageInMB: 32,
+  });
+  return image.width > 0 && image.height > 0;
+}
+
+export async function handleSubmitPhoto(request: Request) {
+  if (request.method !== 'POST') return Response.json({ error: 'Use POST.' }, { status: 405 });
+  const user = await signedInUser(request);
+  if (!user) return Response.json({ error: 'Sign in to submit a photo.' }, { status: 401 });
+
+  let submission;
+  try {
+    submission = await readSmallJson(request);
+    if (typeof submission?.assignmentId !== 'string' || !uuid.test(submission.assignmentId) ||
+        typeof submission.photo !== 'string' || !isJpeg(submission.photo)) {
+      return Response.json({ error: 'Choose a valid JPEG photo under 600 KB.' }, { status: 400 });
+    }
+  } catch {
+    return Response.json({ error: 'This image could not be read. Choose another photo.' }, { status: 400 });
+  }
+
+  const { data, error } = await adminClient().rpc('chore_complete', {
+    p_assignment_id: submission.assignmentId,
+    p_member_id: user.id,
+    p_jpeg_base64: submission.photo,
+  });
+  if (error) {
+    if (error.code === '42501') return Response.json({ error: error.message }, { status: 403 });
+    console.error('Completion failed', error.code);
+    return Response.json({ error: 'Your photo could not be saved. Please try again.' }, { status: 500 });
+  }
+  return Response.json(data);
+}
+
+Deno.serve(handleSubmitPhoto);

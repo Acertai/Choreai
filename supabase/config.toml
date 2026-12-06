@@ -1,0 +1,7 @@
+project_id = "household-chores"
+
+[functions.submit-photo]
+verify_jwt = false
+
+[functions.send-reminders]
+verify_jwt = false
