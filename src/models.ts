@@ -39,6 +39,36 @@ export type Overview = {
   chores: ChoreSchedule[];
 };
 
+export function todayActivity(overview: Overview) {
+  const formatter = new Intl.DateTimeFormat('en-US', {
+    timeZone: overview.time_zone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  const [year, month, day] = overview.today.split('-');
+  const householdDate = `${month}/${day}/${year}`;
+  const completedToday = (assignment: Assignment) =>
+    assignment.completed_at !== null && formatter.format(new Date(assignment.completed_at)) === householdDate;
+
+  const assignments = new Map(
+    overview.assignments
+      .filter((assignment) => !assignment.completed_at || completedToday(assignment))
+      .map((assignment) => [assignment.id, assignment]),
+  );
+  const recentCompletions = overview.history.filter(completedToday);
+  for (const assignment of recentCompletions) {
+    if (!assignments.has(assignment.id)) assignments.set(assignment.id, assignment);
+  }
+  const visible = [...assignments.values()];
+  return {
+    assignments: visible,
+    completedCount: visible.filter(completedToday).length,
+    // The overview only returns the latest 50 history records.
+    countIsLowerBound: recentCompletions.length === 50,
+  };
+}
+
 export function calendarDate(day: string, options: Intl.DateTimeFormatOptions) {
   return new Intl.DateTimeFormat('en-US', { ...options, timeZone: 'UTC' }).format(new Date(day + 'T12:00:00Z'));
 }

@@ -1,7 +1,8 @@
 import 'react-native-url-polyfill/auto';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { createClient, FunctionsHttpError, processLock } from '@supabase/supabase-js';
+import { createClient, FunctionsHttpError, isAuthRetryableFetchError, processLock } from '@supabase/supabase-js';
 import { defaultReminderIntervalMinutes, type Assignment, type ChoreSchedule, type Overview } from './models';
+import { removeLegacySessions, sessionStorage } from './session-storage';
 
 export type BackendMode = 'household' | 'review';
 const modeKey = 'chores.backend-mode';
@@ -10,7 +11,7 @@ function clientFor(mode: BackendMode, url = '', key = '') {
   if (!/^https?:\/\//.test(url) || !key) return null;
   return createClient(url, key, {
     auth: {
-      storage: AsyncStorage,
+      storage: sessionStorage,
       storageKey: 'chores.auth.' + mode,
       autoRefreshToken: true,
       persistSession: true,
@@ -30,6 +31,7 @@ export let supabase = backends.household;
 export const reviewAvailable = backends.review !== null;
 
 export async function restoreBackendMode(): Promise<BackendMode> {
+  await removeLegacySessions();
   const saved = await AsyncStorage.getItem(modeKey);
   const mode = saved === 'review' && reviewAvailable ? 'review' : 'household';
   supabase = backends[mode];
@@ -49,6 +51,12 @@ function apiClient() {
 export async function signIn(email: string, password: string) {
   const { error } = await apiClient().auth.signInWithPassword({ email: email.trim(), password });
   if (error) throw error;
+}
+
+export async function signOut() {
+  const { error } = await apiClient().auth.signOut({ scope: 'local' });
+  // Local scope clears the device session even if Supabase can't revoke it remotely.
+  if (error && !isAuthRetryableFetchError(error)) throw error;
 }
 
 export async function loadOverview() {
@@ -104,7 +112,8 @@ export async function registerDevice(token: string) {
   if (error) throw error;
 }
 
-export async function unregisterDevice(token: string) {
-  const { error } = await apiClient().rpc('chore_unregister_device', { p_token: token });
+export async function unregisterDevice(token: string, signal?: AbortSignal) {
+  const request = apiClient().rpc('chore_unregister_device', { p_token: token });
+  const { error } = await (signal ? request.abortSignal(signal) : request);
   if (error) throw error;
 }

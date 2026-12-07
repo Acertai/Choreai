@@ -7,12 +7,13 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
-  loadOverview, restoreBackendMode, reviewAvailable, selectBackendMode, signIn, supabase, type BackendMode,
+  loadOverview, restoreBackendMode, reviewAvailable, selectBackendMode, signIn, signOut, supabase, type BackendMode,
 } from './src/backend';
 import { ChoreDetail } from './src/ChoreDetail';
 import { ChoreEditor } from './src/ChoreEditor';
+import { signOutOfDevice } from './src/device-sign-out';
 import {
-  calendarDate, householdTime, messageOf, reminderIntervalLabel, statusOf, type Assignment, type ChoreSchedule, type Overview,
+  calendarDate, householdTime, messageOf, reminderIntervalLabel, statusOf, todayActivity, type Assignment, type ChoreSchedule, type Overview,
 } from './src/models';
 import {
   disableReminders, enableReminders, remindersEnabled, syncReminderToken, watchReminderTaps,
@@ -120,11 +121,12 @@ function AssignmentRow({ assignment, overview, open }: { assignment: Assignment;
 }
 
 function Today({ overview, open }: { overview: Overview; open: (id: string) => void }) {
-  const mine = overview.assignments.filter((chore) => chore.assignee_id === overview.member.id && !chore.completed_at);
-  const household = overview.assignments.filter((chore) =>
-    (chore.day === overview.today || !chore.completed_at) && (chore.assignee_id !== overview.member.id || !!chore.completed_at),
+  const { assignments, completedCount, countIsLowerBound } = todayActivity(overview);
+  const mine = assignments.filter((chore) => chore.assignee_id === overview.member.id && !chore.completed_at);
+  const household = assignments.filter((chore) =>
+    chore.assignee_id !== overview.member.id || !!chore.completed_at,
   );
-  const doneToday = overview.assignments.filter((chore) => chore.day === overview.today && chore.completed_at).length;
+  const countLabel = countIsLowerBound ? `${completedCount}+` : completedCount;
 
   return (
     <>
@@ -136,7 +138,7 @@ function Today({ overview, open }: { overview: Overview; open: (id: string) => v
       <View style={local.hero}>
         <View style={local.heroIcon}><Icon name="clipboard" size={23} color={colors.gold} /></View>
         <Text style={local.heroTitle}>{mine.length ? `You have ${mine.length} open ${mine.length === 1 ? 'chore' : 'chores'}` : 'You’re all caught up'}</Text>
-        <Text style={local.heroSubtitle}>{`${doneToday} completed by the household today`}</Text>
+        <Text style={local.heroSubtitle}>{`${countLabel} completed by the household today`}</Text>
       </View>
       {mine.length > 0 && (
         <View style={styles.stack}>
@@ -262,6 +264,7 @@ function Household({ userId }: { userId: string }) {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const refreshVersion = useRef(0);
+  const signOutRequest = useRef<Promise<void> | null>(null);
 
   const refresh = useCallback(async () => {
     const version = ++refreshVersion.current;
@@ -306,10 +309,12 @@ function Household({ userId }: { userId: string }) {
     return () => subscription.remove();
   }, [close, screen]);
 
-  async function signOut() {
-    await disableReminders(userId);
-    const result = await supabase?.auth.signOut({ scope: 'local' });
-    if (result?.error) throw result.error;
+  function leaveHousehold() {
+    if (!signOutRequest.current) {
+      signOutRequest.current = signOutOfDevice((signal) => disableReminders(userId, signal), signOut)
+        .finally(() => { signOutRequest.current = null; });
+    }
+    return signOutRequest.current;
   }
 
   if (!overview) {
@@ -320,7 +325,7 @@ function Household({ userId }: { userId: string }) {
           <>
             <Notice message={error} error />
             <Button title="Try again" onPress={refresh} />
-            <Button title="Sign out" secondary onPress={() => signOut().catch((failure) => setError(messageOf(failure)))} />
+            <Button title="Sign out" secondary onPress={() => leaveHousehold().catch((failure) => setError(messageOf(failure)))} />
           </>
         ) : <ActivityIndicator color={colors.green} accessibilityLabel="Loading household" />}
       </View>
@@ -349,7 +354,7 @@ function Household({ userId }: { userId: string }) {
                 <AssignmentRow key={assignment.id} assignment={assignment} overview={overview} open={() => open(assignment.id)} />
               )) : <Empty icon="check-circle" title="No completed chores yet" body="A chore appears here once its photo is saved." />}
             </>
-          ) : <Settings overview={overview} onEdit={(chore) => setScreen({ type: 'editor', chore })} onSignOut={signOut} />}
+          ) : <Settings overview={overview} onEdit={(chore) => setScreen({ type: 'editor', chore })} onSignOut={leaveHousehold} />}
       </ScrollView>
       {!screen && (
         <View style={local.tabs}>
@@ -396,9 +401,16 @@ function ModeApp({ mode, switchMode }: { mode: BackendMode; switchMode: (mode: B
 
 export default function App() {
   const [mode, setMode] = useState<BackendMode>();
-  useEffect(() => {
-    restoreBackendMode().then(setMode).catch(() => setMode('household'));
+  const [startError, setStartError] = useState('');
+
+  const restore = useCallback(() => {
+    setStartError('');
+    void restoreBackendMode().then(setMode).catch(() => setStartError('Could not open app storage. Try again.'));
   }, []);
+
+  useEffect(() => {
+    restore();
+  }, [restore]);
 
   async function switchMode(next: BackendMode) {
     await selectBackendMode(next);
@@ -410,8 +422,16 @@ export default function App() {
       <SafeAreaView style={styles.screen}>
         <StatusBar style="dark" />
         <KeyboardAvoidingView style={styles.grow} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          {mode ? <ModeApp key={mode} mode={mode} switchMode={switchMode} />
-            : <View style={styles.center}><ActivityIndicator color={colors.green} accessibilityLabel="Loading" /></View>}
+          {mode ? <ModeApp key={mode} mode={mode} switchMode={switchMode} /> : (
+            <View style={styles.center}>
+              {startError ? (
+                <>
+                  <Notice error message={startError} />
+                  <Button title="Try again" onPress={restore} />
+                </>
+              ) : <ActivityIndicator color={colors.green} accessibilityLabel="Loading" />}
+            </View>
+          )}
         </KeyboardAvoidingView>
       </SafeAreaView>
     </SafeAreaProvider>

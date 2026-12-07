@@ -23,6 +23,7 @@ const config: ExpoConfig = {
     adaptiveIcon: { foregroundImage: './assets/adaptive-icon.png', backgroundColor: '#1D473D' },
   },
   plugins: [
+    'expo-secure-store',
     ['expo-image-picker', {
       photosPermission: `Allow ${appName} to select a photo as chore evidence.`,
       cameraPermission: `Allow ${appName} to take a photo as chore evidence.`,

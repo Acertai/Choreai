@@ -22,7 +22,7 @@ A private Android and iOS app for Manav, Shubh, Drashya, and Dhaivat. Create a d
 
 ## Test from VS Code
 
-Open this project folder in VS Code and select **Terminal → New Terminal**. Install Node and pnpm if needed, then run `pnpm install --frozen-lockfile`. You can check the code with `pnpm typecheck`.
+Open this project folder in VS Code and select **Terminal → New Terminal**. With Node 26 and pnpm installed, run `pnpm install --frozen-lockfile`, `pnpm typecheck`, and `pnpm test`. The mobile checks workflow runs the same checks in GitHub Actions.
 
 - **Android** — Install Android Studio and the Android SDK. Create and start a virtual device in Device Manager, then run `pnpm android` in the VS Code terminal. [Android emulator setup](https://docs.expo.dev/workflow/android-studio-emulator/)
 - **iOS on a Mac** — Install Xcode and an iOS Simulator runtime, then run `pnpm ios` in the VS Code terminal. Expo builds for a simulator by default when one is available. [iOS Simulator setup](https://docs.expo.dev/workflow/ios-simulator/) · [Expo local builds](https://docs.expo.dev/guides/local-app-development/)
@@ -30,6 +30,8 @@ Open this project folder in VS Code and select **Terminal → New Terminal**. In
 If the first iOS build reports that Expo could not install CocoaPods, install it with Homebrew using `brew install cocoapods`. Open a terminal that can find `pod`, run `pod --version` to verify it, then run `pod install` from the generated `ios` folder. Return to the project folder and rerun the iOS build. This also addresses the Pods manifest error that follows a failed CocoaPods install. [Homebrew installation](https://docs.brew.sh/Installation) · [CocoaPods formula](https://formulae.brew.sh/formula/cocoapods)
 
 These commands install a development build and start Metro. After the first build, run `pnpm start` to reopen Metro when working on JavaScript or TypeScript. Local simulator and emulator testing does not require store enrollment. Configure the Supabase project and `.env` above before testing sign-in, chore schedules, and photo uploads. Sign in as Dhaivat or Shubh, add a chore under **Settings**, and choose yourself as the first assignee to test the full upload flow. Import a sample image into the simulator or emulator to test the photo library.
+
+Rebuild the native app after upgrading to the encrypted session storage. Existing users sign in again once to start a session in the new storage.
 
 Admins set **Reminder frequency** under **Settings → Chore schedules** when adding or editing a chore. Choose 5, 15, or 30 minutes, or 1, 2, or 4 hours. Existing and new chores default to one hour. A change also applies to the current open turn. The first reminder is due at the time shown on the assignment, and each repeat is due after the selected interval from the last reminder attempt on that phone. The scheduler checks every five minutes.
 
