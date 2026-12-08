@@ -16,7 +16,7 @@ select cron.schedule('chore-send-reminders', '*/5 * * * *', $job$
   );
 $job$);
 
--- Keep cleanup independent of the notification service. Expiration is set to local Monday midnight.
+-- Keep cleanup independent of the notification service. Photos expire 168 hours after upload.
 select cron.schedule('chore-purge-expired-photos', '*/5 * * * *', $job$
   select public.chore_purge();
 $job$);

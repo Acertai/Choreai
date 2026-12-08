@@ -92,8 +92,18 @@ end;
 $$;
 
 begin;
-truncate household.review_requests, household.proof_votes, household.proofs, household.assignments,
-  household.preferences, household.devices, household.members;
+select id as successor_id from household.assignments
+where kind = 'kitchen' and completed_at is null and assignee = '00000000-0000-4000-8000-000000000004' \gset
+delete from household.review_requests where proof_id = '00000000-0000-4000-8000-000000000006';
+delete from household.proof_votes where proof_id = '00000000-0000-4000-8000-000000000006';
+delete from household.proofs where id = '00000000-0000-4000-8000-000000000006';
+delete from household.assignments where id in (:'kitchen_id', :'successor_id');
+delete from household.members where user_id in (
+  '00000000-0000-4000-8000-000000000001',
+  '00000000-0000-4000-8000-000000000002',
+  '00000000-0000-4000-8000-000000000003',
+  '00000000-0000-4000-8000-000000000004'
+);
 delete from auth.users where id in (
   '00000000-0000-4000-8000-000000000001',
   '00000000-0000-4000-8000-000000000002',

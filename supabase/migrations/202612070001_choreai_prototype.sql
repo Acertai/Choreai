@@ -49,7 +49,7 @@ create unique index assignments_kitchen_day on household.assignments (day) where
 create table household.devices (
   token text primary key check (token ~ '^(Expo|Exponent)PushToken\[[A-Za-z0-9_-]{1,128}\]$'),
   member_id uuid not null references household.members on delete cascade,
-  updated_at timestamptz not null default now()
+  registration_id uuid not null default gen_random_uuid()
 );
 
 create function household.local_today()
@@ -128,8 +128,8 @@ returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   member household.members := household.current_member();
   saved household.preferences;
+  settings household.settings := household.lock_settings();
 begin
-  perform household.lock_settings();
   if not exists (select from household.chores where kind = p_kind) then
     raise exception 'Choose Kitchen or Trash.' using errcode = '22023';
   end if;
@@ -140,6 +140,13 @@ begin
     set preferred_time = excluded.preferred_time, repeat_minutes = excluded.repeat_minutes, muted = excluded.muted
   returning * into saved;
 
+  update household.assignments turn
+  set first_reminder_at = household.first_reminder(
+    turn.kind, turn.day, greatest(turn.assigned_at, turn.opens_at), saved.preferred_time, settings.time_zone
+  )
+  where turn.assignee = member.user_id and turn.kind = p_kind and turn.completed_at is null
+    and not exists (select from household.delivery_targets target where target.assignment_id = turn.id
+      and target.proof_id is null and target.last_dispatched_at is not null);
   return to_jsonb(saved) - 'member_id';
 end;
 $$;
@@ -148,8 +155,9 @@ create function public.chore_register_device(p_token text)
 returns void language plpgsql security definer set search_path = '' as $$
 declare member household.members := household.current_member();
 begin
+  perform household.lock_settings();
   insert into household.devices (token, member_id) values (p_token, member.user_id)
-  on conflict (token) do update set member_id = excluded.member_id, updated_at = now();
+  on conflict (token) do update set member_id = excluded.member_id, registration_id = excluded.registration_id;
 end;
 $$;
 
@@ -157,6 +165,7 @@ create function public.chore_unregister_device(p_token text)
 returns void language plpgsql security definer set search_path = '' as $$
 begin
   perform household.current_member();
+  perform household.lock_settings();
   delete from household.devices where token = p_token and member_id = auth.uid();
 end;
 $$;
@@ -586,25 +595,248 @@ begin
 end;
 $$;
 
+-- Keep the per-device dispatch clock after pruning the attempt and receipt history.
+create table household.delivery_targets (
+  id uuid primary key default gen_random_uuid(),
+  assignment_id uuid not null references household.assignments,
+  proof_id uuid,
+  recipient_id uuid not null references household.members,
+  token text not null,
+  last_dispatched_at timestamptz,
+  foreign key (proof_id, recipient_id) references household.review_requests,
+  unique nulls not distinct (assignment_id, proof_id, recipient_id, token)
+);
+
+create table household.deliveries (
+  id uuid primary key default gen_random_uuid(),
+  target_id uuid not null references household.delivery_targets,
+  claim_token uuid not null default gen_random_uuid(),
+  claimed_at timestamptz not null,
+  dispatched_at timestamptz,
+  registration_id uuid,
+  outcome text not null default 'claimed'
+    check (outcome in ('claimed', 'skipped', 'dispatching', 'ambiguous', 'accepted', 'failed', 'delivered')),
+  ticket_id text,
+  error_code text
+);
+create unique index deliveries_in_flight on household.deliveries (target_id)
+  where outcome in ('claimed', 'dispatching');
+create index deliveries_pending_receipts on household.deliveries (dispatched_at) where outcome = 'accepted';
+create index deliveries_retention on household.deliveries (claimed_at);
+
+-- Claim and prepare use the same live intent. Review alerts have no chore preference filter.
+create function household.due_delivery_targets(p_at timestamptz)
+returns table (
+  target_id uuid, assignment_id uuid, proof_id uuid, recipient_id uuid, token text,
+  registration_id uuid, kind text, due_at timestamptz
+)
+language sql stable set search_path = '' as $$
+  with active as (
+    select turn.*, proof.id as pending_proof
+    from household.assignments turn
+    left join lateral household.current_proof(turn.id) proof
+      on turn.kind = 'kitchen' and proof.state = 'pending' and proof.expires_at > p_at
+    where turn.completed_at is null and greatest(turn.assigned_at, turn.opens_at) <= p_at
+  ), intents as (
+    select turn.id as assignment_id, null::uuid as proof_id, turn.assignee as recipient_id,
+      device.token, device.registration_id, 'reminder'::text as kind,
+      case when target.last_dispatched_at is null then household.first_reminder(
+        turn.kind, turn.day, greatest(turn.assigned_at, turn.opens_at), coalesce(pref.preferred_time, time '09:00'), settings.time_zone
+      )
+        when pref.repeat_minutes is not null then target.last_dispatched_at + make_interval(mins => pref.repeat_minutes)
+      end as due_at, target.id as target_id
+    from active turn
+    cross join household.settings settings
+    join household.devices device on device.member_id = turn.assignee
+    left join household.preferences pref on pref.member_id = turn.assignee and pref.kind = turn.kind
+    left join household.delivery_targets target on target.assignment_id = turn.id and target.proof_id is null
+      and target.recipient_id = turn.assignee and target.token = device.token
+    where turn.pending_proof is null and not coalesce(pref.muted, false)
+    union all
+    select turn.id, request.proof_id, request.recipient_id, device.token, device.registration_id,
+      'review', request.due_at, target.id
+    from active turn
+    join household.review_requests request on request.proof_id = turn.pending_proof and request.recipient_id <> turn.assignee
+    join household.devices device on device.member_id = request.recipient_id
+    left join household.delivery_targets target on target.assignment_id = turn.id and target.proof_id = request.proof_id
+      and target.recipient_id = request.recipient_id and target.token = device.token
+    where target.last_dispatched_at is null
+      and not exists (select from household.proof_votes vote where vote.proof_id = request.proof_id and vote.member_id = request.recipient_id)
+  )
+  select intent.target_id, intent.assignment_id, intent.proof_id, intent.recipient_id, intent.token,
+    intent.registration_id, intent.kind, intent.due_at
+  from intents intent where intent.due_at <= p_at;
+$$;
+
+create function household.claim_deliveries(p_at timestamptz default null)
+returns table (id uuid, claim_token uuid)
+language plpgsql volatile set search_path = '' as $$
+declare
+  candidate record;
+  intent_id uuid;
+begin
+  perform household.lock_settings();
+  p_at := coalesce(p_at, clock_timestamp());
+
+  -- An abandoned dispatch might have reached Expo. Consume it without replay.
+  update household.deliveries
+  set outcome = 'ambiguous', error_code = 'DispatchAbandoned'
+  where outcome = 'dispatching' and dispatched_at <= p_at - interval '5 minutes';
+
+  for candidate in
+    select intent.*, prior.id as delivery_id
+    from household.due_delivery_targets(p_at) intent
+    left join household.deliveries prior on prior.target_id = intent.target_id
+      and prior.outcome in ('claimed', 'dispatching')
+    where prior.id is null or (prior.outcome = 'claimed' and prior.claimed_at <= p_at - interval '5 minutes')
+    order by intent.due_at, intent.assignment_id, intent.recipient_id, intent.token
+    limit 50
+  loop
+    if candidate.delivery_id is not null then
+      update household.deliveries delivery set claim_token = gen_random_uuid(), claimed_at = p_at
+      where delivery.id = candidate.delivery_id returning delivery.id, delivery.claim_token into id, claim_token;
+    else
+      intent_id := candidate.target_id;
+      if intent_id is null then
+        insert into household.delivery_targets (assignment_id, proof_id, recipient_id, token)
+        values (candidate.assignment_id, candidate.proof_id, candidate.recipient_id, candidate.token)
+        returning delivery_targets.id into intent_id;
+      end if;
+      insert into household.deliveries (target_id, claimed_at) values (intent_id, p_at)
+      returning deliveries.id, deliveries.claim_token into id, claim_token;
+    end if;
+    return next;
+  end loop;
+end;
+$$;
+
+create function household.prepare_delivery(p_delivery_id uuid, p_claim_token uuid, p_at timestamptz default null)
+returns table (token text, kind text, assignment_id uuid)
+language plpgsql volatile set search_path = '' as $$
+declare
+  intent_id uuid;
+  ready record;
+begin
+  perform household.lock_settings();
+  p_at := coalesce(p_at, clock_timestamp());
+  select delivery.target_id into intent_id from household.deliveries delivery
+  where delivery.id = p_delivery_id and delivery.claim_token = p_claim_token
+    and delivery.outcome = 'claimed' and delivery.claimed_at + interval '5 minutes' > p_at;
+  if not found then
+    return;
+  end if;
+
+  select * into ready from household.due_delivery_targets(p_at) target where target.target_id = intent_id;
+  if not found then
+    update household.deliveries set outcome = 'skipped' where id = p_delivery_id;
+    return;
+  end if;
+
+  update household.deliveries
+  set outcome = 'dispatching', dispatched_at = p_at, registration_id = ready.registration_id
+  where id = p_delivery_id;
+  update household.delivery_targets set last_dispatched_at = p_at where id = intent_id;
+  return query select ready.token, ready.kind, ready.assignment_id;
+end;
+$$;
+
+create function household.record_delivery(
+  p_delivery_id uuid, p_claim_token uuid, p_outcome text, p_ticket_id text, p_error_code text
+)
+returns boolean language plpgsql volatile set search_path = '' as $$
+declare
+  recorded household.deliveries;
+begin
+  perform household.lock_settings();
+  update household.deliveries delivery
+  set outcome = p_outcome, ticket_id = p_ticket_id, error_code = p_error_code
+  where delivery.id = p_delivery_id and delivery.claim_token = p_claim_token
+    and (
+      (delivery.outcome = 'dispatching' and (
+        (p_outcome = 'accepted' and nullif(p_ticket_id, '') is not null)
+        or (p_outcome in ('failed', 'ambiguous') and p_ticket_id is null)
+      ))
+      or (delivery.outcome = 'accepted' and p_outcome in ('failed', 'delivered') and p_ticket_id = delivery.ticket_id)
+    )
+  returning * into recorded;
+  if not found then
+    return false;
+  end if;
+  if p_outcome = 'failed' and p_error_code = 'DeviceNotRegistered' then
+    delete from household.devices device using household.delivery_targets intent
+    where intent.id = recorded.target_id and device.token = intent.token
+      and device.member_id = intent.recipient_id and device.registration_id = recorded.registration_id;
+  end if;
+  return true;
+end;
+$$;
+
+create function household.due_receipts(p_at timestamptz)
+returns table (id uuid, claim_token uuid, ticket_id text, stale boolean)
+language sql stable set search_path = '' as $$
+  select delivery.id, delivery.claim_token, delivery.ticket_id, delivery.dispatched_at <= p_at - interval '23 hours'
+  from household.deliveries delivery where delivery.outcome = 'accepted'
+    and delivery.dispatched_at <= p_at - interval '15 minutes'
+  order by delivery.dispatched_at, delivery.id limit 300;
+$$;
+
+create function public.chore_claim_deliveries()
+returns table (id uuid, claim_token uuid) language sql security definer set search_path = '' as $$
+  select * from household.claim_deliveries();
+$$;
+
+create function public.chore_prepare_delivery(p_delivery_id uuid, p_claim_token uuid)
+returns table (token text, kind text, assignment_id uuid) language sql security definer set search_path = '' as $$
+  select * from household.prepare_delivery(p_delivery_id, p_claim_token);
+$$;
+
+create function public.chore_record_delivery(
+  p_delivery_id uuid, p_claim_token uuid, p_outcome text, p_ticket_id text, p_error_code text
+)
+returns boolean language sql security definer set search_path = '' as $$
+  select household.record_delivery(p_delivery_id, p_claim_token, p_outcome, p_ticket_id, p_error_code);
+$$;
+
+create function public.chore_due_receipts()
+returns table (id uuid, claim_token uuid, ticket_id text, stale boolean)
+language sql stable security definer set search_path = '' as $$
+  select * from household.due_receipts(statement_timestamp());
+$$;
+
+create function household.prune_deliveries(p_at timestamptz)
+returns void language sql volatile set search_path = '' as $$
+  delete from household.deliveries where claimed_at < p_at - interval '30 days';
+$$;
+
 create function household.purge_photos(p_at timestamptz)
 returns void language sql volatile set search_path = '' as $$
   update household.proofs set jpeg = null where expires_at <= p_at and jpeg is not null;
 $$;
 
 create function public.chore_purge()
-returns void language sql security definer set search_path = '' as $$
-  select household.purge_photos(clock_timestamp());
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  p_at timestamptz;
+begin
+  perform household.lock_settings();
+  p_at := clock_timestamp();
+  perform household.purge_photos(p_at);
+  perform household.prune_deliveries(p_at);
+end;
 $$;
 
 revoke execute on all functions in schema household from public, anon, authenticated, service_role;
 revoke execute on function
   public.chore_assignment(uuid), public.chore_overview(), public.chore_set_first_assignee(text, uuid),
   public.chore_finish_trash(uuid), public.chore_vote(uuid, text), public.chore_photo(uuid),
-  public.chore_submit_photo(uuid, uuid, uuid, text), public.chore_purge()
+  public.chore_submit_photo(uuid, uuid, uuid, text), public.chore_purge(), public.chore_claim_deliveries(),
+  public.chore_prepare_delivery(uuid, uuid), public.chore_record_delivery(uuid, uuid, text, text, text), public.chore_due_receipts()
   from public, anon, authenticated, service_role;
 grant execute on function
   public.chore_assignment(uuid), public.chore_overview(), public.chore_set_first_assignee(text, uuid),
   public.chore_finish_trash(uuid), public.chore_vote(uuid, text), public.chore_photo(uuid)
   to authenticated;
-grant execute on function public.chore_submit_photo(uuid, uuid, uuid, text), public.chore_purge()
+grant execute on function
+  public.chore_submit_photo(uuid, uuid, uuid, text), public.chore_purge(), public.chore_claim_deliveries(),
+  public.chore_prepare_delivery(uuid, uuid), public.chore_record_delivery(uuid, uuid, text, text, text), public.chore_due_receipts()
   to service_role;

@@ -1,0 +1,147 @@
+const serve = Object.getOwnPropertyDescriptor(Deno, 'serve');
+Object.defineProperty(Deno, 'serve', { value: () => {}, configurable: true });
+const { runWorker } = await import('./index.ts').finally(() => {
+  if (serve) Object.defineProperty(Deno, 'serve', serve);
+  else Reflect.deleteProperty(Deno, 'serve');
+});
+
+function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
+function equal(actual: unknown, expected: unknown) {
+  assert(JSON.stringify(actual) === JSON.stringify(expected),
+    `Expected ${JSON.stringify(expected)}, received ${JSON.stringify(actual)}`);
+}
+
+type Rpc = (name: string, parameters?: Record<string, unknown>) =>
+  Promise<{ data: unknown; error: null }>;
+
+Deno.test('both notification kinds link to assignment details and stale claims never call Expo', async () => {
+  const recorded: unknown[] = [];
+  const sent: unknown[] = [];
+  const rpc: Rpc = async (name, params) => {
+    if (name === 'chore_claim_deliveries') {
+      return { data: [
+        { id: 'reminder-claim', claim_token: 'reminder-secret' },
+        { id: 'review-claim', claim_token: 'review-secret' },
+        { id: 'stale-claim', claim_token: 'stale-secret' },
+      ], error: null };
+    }
+    if (name === 'chore_prepare_delivery') {
+      const kind = String(params?.p_delivery_id).split('-')[0];
+      equal(params, { p_delivery_id: `${kind}-claim`, p_claim_token: `${kind}-secret` });
+      return { data: kind === 'stale' ? [] : [
+        { assignment_id: `${kind}-assignment`, kind, token: `ExpoPushToken[${kind}]` },
+      ], error: null };
+    }
+    if (name === 'chore_record_delivery') {
+      recorded.push(params);
+      return { data: true, error: null };
+    }
+    if (name === 'chore_due_receipts') return { data: [], error: null };
+    throw new Error(`Unexpected RPC ${name}`);
+  };
+  const fetcher: typeof fetch = async (url, options) => {
+    assert(String(url).endsWith('/send'), 'Expected one Expo send');
+    const message = JSON.parse(String(options?.body));
+    sent.push({ to: message.to, channelId: message.channelId, data: message.data });
+    return Response.json({ data: { status: 'ok', id: `${message.data.kind}-ticket` } });
+  };
+  const response = await runWorker(rpc, fetcher);
+  equal(response.status, 200);
+  const summary = await response.json();
+  equal(sent, [
+    { to: 'ExpoPushToken[reminder]', channelId: 'chore-reminders', data: { kind: 'reminder', assignmentId: 'reminder-assignment' } },
+    { to: 'ExpoPushToken[review]', channelId: 'chore-reminders', data: { kind: 'review', assignmentId: 'review-assignment' } },
+  ]);
+  equal(recorded, ['reminder', 'review'].map((kind) => ({
+    p_delivery_id: `${kind}-claim`,
+    p_claim_token: `${kind}-secret`,
+    p_outcome: 'accepted',
+    p_ticket_id: `${kind}-ticket`,
+    p_error_code: null,
+  })));
+  equal(summary, {
+    attempted: 3, accepted: 2, skipped: 1, providerFailures: 0,
+    ambiguous: 0, workerErrors: 0, receiptsChecked: true,
+  });
+});
+
+Deno.test('an Expo outage reports every provider failure and never retries an ambiguous POST', async () => {
+  const recorded: unknown[] = [];
+  let sends = 0;
+  const rpc: Rpc = async (name, params) => {
+    if (name === 'chore_claim_deliveries') return { data: [{ id: 'claim', claim_token: 'secret' }], error: null };
+    if (name === 'chore_prepare_delivery') return { data: [
+      { assignment_id: 'turn', kind: 'review', token: 'ExpoPushToken[review]' },
+    ], error: null };
+    if (name === 'chore_record_delivery') {
+      recorded.push(params);
+      return { data: true, error: null };
+    }
+    if (name === 'chore_due_receipts') return { data: [], error: null };
+    throw new Error(`Unexpected RPC ${name}`);
+  };
+  const fetcher: typeof fetch = async () => {
+    sends += 1;
+    return new Response(null, { status: 503 });
+  };
+  const response = await runWorker(rpc, fetcher);
+  equal(response.status, 502);
+  const summary = await response.json();
+  equal(sends, 1);
+  equal(recorded, [{
+    p_delivery_id: 'claim',
+    p_claim_token: 'secret',
+    p_outcome: 'ambiguous',
+    p_ticket_id: null,
+    p_error_code: 'ExpoRequestFailed',
+  }]);
+  equal(summary, {
+    attempted: 1, accepted: 0, skipped: 0, providerFailures: 1,
+    ambiguous: 1, workerErrors: 0, receiptsChecked: true,
+  });
+});
+
+Deno.test('Expo ticket rejections are definitive and receipts close only their matching tickets', async () => {
+  const recorded: Record<string, unknown>[] = [];
+  const rpc: Rpc = async (name, params) => {
+    if (name === 'chore_claim_deliveries') return { data: [{ id: 'new', claim_token: 'new-secret' }], error: null };
+    if (name === 'chore_prepare_delivery') return { data: [
+      { assignment_id: 'turn', kind: 'reminder', token: 'ExpoPushToken[retired]' },
+    ], error: null };
+    if (name === 'chore_record_delivery' && params) {
+      recorded.push(params);
+      return { data: true, error: null };
+    }
+    if (name === 'chore_due_receipts') return { data: [
+      { id: 'bad', claim_token: 'bad-secret', ticket_id: 'old-bad-ticket', stale: false },
+      { id: 'good', claim_token: 'good-secret', ticket_id: 'old-good-ticket', stale: false },
+      { id: 'missing', claim_token: 'missing-secret', ticket_id: 'old-missing-ticket', stale: false },
+    ], error: null };
+    throw new Error(`Unexpected RPC ${name}`);
+  };
+  const rejected = { status: 'error', details: { error: 'DeviceNotRegistered' } };
+  const fetcher: typeof fetch = async (url, options) => {
+    if (String(url).endsWith('/send')) return Response.json({ data: rejected });
+    assert(String(url).endsWith('/getReceipts'), 'Expected an Expo receipt request');
+    equal(JSON.parse(String(options?.body)), { ids: ['old-bad-ticket', 'old-good-ticket', 'old-missing-ticket'] });
+    return Response.json({ data: { 'old-bad-ticket': rejected, 'old-good-ticket': { status: 'ok' } } });
+  };
+  const response = await runWorker(rpc, fetcher);
+  equal(response.status, 502);
+  const summary = await response.json();
+  equal(recorded.sort((a, b) => String(a.p_delivery_id).localeCompare(String(b.p_delivery_id))), [
+    { p_delivery_id: 'bad', p_claim_token: 'bad-secret', p_outcome: 'failed',
+      p_ticket_id: 'old-bad-ticket', p_error_code: 'DeviceNotRegistered' },
+    { p_delivery_id: 'good', p_claim_token: 'good-secret', p_outcome: 'delivered',
+      p_ticket_id: 'old-good-ticket', p_error_code: null },
+    { p_delivery_id: 'new', p_claim_token: 'new-secret', p_outcome: 'failed',
+      p_ticket_id: null, p_error_code: 'DeviceNotRegistered' },
+  ]);
+  equal(summary, {
+    attempted: 1, accepted: 0, skipped: 0, providerFailures: 1,
+    ambiguous: 0, workerErrors: 0, receiptsChecked: true,
+  });
+});
