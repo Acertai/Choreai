@@ -1,8 +1,6 @@
 -- Add the four users in Supabase Authentication first, then replace these email placeholders.
 do $$
-declare
-  matched integer;
-  distinct_positions integer;
+declare valid_roster boolean;
 begin
   perform household.lock_settings();
 
@@ -14,15 +12,19 @@ begin
   ), matched_users as (
     select u.id, roster.name, roster.position, roster.is_admin
     from roster join auth.users u on lower(u.email) = lower(roster.email)
+  ), validation as (
+    select count(*) = 4 and count(distinct position) = 4 and count(distinct id) = 4 as valid
+    from matched_users
   ), inserted as (
     insert into household.members (user_id, name, position, is_admin)
     select id, name, position, is_admin from matched_users
+    where (select valid from validation)
     on conflict (user_id) do nothing
   )
-  select count(*), count(distinct position) into matched, distinct_positions from matched_users;
+  select valid into valid_roster from validation;
 
-  if matched <> 4 or distinct_positions <> 4 then
-    raise exception 'Add all four users in Authentication and replace the four email placeholders.';
+  if not valid_roster then
+    raise exception 'Add four distinct users in Authentication and use each email once.';
   end if;
 
   insert into household.preferences (member_id, kind, preferred_time)

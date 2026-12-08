@@ -17,6 +17,25 @@ insert into auth.users (id, email) values
   ('00000000-0000-4000-8000-000000000004', 'manav@example.invalid'),
   ('00000000-0000-4000-8000-000000000005', 'outside@example.invalid');
 
+-- Run the real setup script with one email pasted into two slots.
+\set seed_sql `cat supabase/setup/members.sql`
+select set_config('household_test.duplicate_seed',
+  replace(:'seed_sql', 'manav@example.invalid', 'shubh@example.invalid'), true) as duplicate_seed \gset
+
+do $$
+declare rejected boolean := false;
+begin
+  begin
+    execute current_setting('household_test.duplicate_seed');
+  exception when raise_exception then
+    rejected := true;
+  end;
+  assert rejected, 'roster setup must reject the same Auth account in two slots';
+  assert not exists (select from household.members), 'rejected setup must not insert a partial roster';
+  assert not exists (select from household.preferences), 'rejected setup must not seed partial preferences';
+end;
+$$;
+
 \ir ../setup/members.sql
 
 do $$
