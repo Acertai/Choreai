@@ -2,6 +2,17 @@
 
 Add a dated row when the household confirms or changes a decision. Defaults are implementation choices the household can revisit.
 
+## Kitchen and Trash prototype
+
+On 2026-12-07, the household agreed to these rules. The earlier prototype decisions below are retained as project history.
+
+- Use the shared lineup Dhaivat → Drashya → Shubh → Manav. Shubh and Dhaivat can edit the lineup and select each chore's first assignee. Changes apply at the next handoff.
+- Give each roommate personal reminder settings for each chore. The household calendar and reminder times use `America/Phoenix`.
+- Require two separate peer approvals to finish a Kitchen turn. A photo submission alerts all three other roommates. Two rejections or an expired pending photo send the same turn back for a fresh upload.
+- Complete Trash by tapping **I threw the trash out** or submitting a photo. Assign the next roommate immediately and schedule their first reminder three household calendar days after completion.
+- Expire photos after seven days and retain the completion and review history. Work on house cleaning after Kitchen and Trash.
+- Use the [prototype spec](docs/superpowers/specs/2026-12-07-choreai-rotation-design.md) for acceptance checks and a fresh local Supabase project for verification.
+
 ## Requirements from the household
 
 | Date | Decision |

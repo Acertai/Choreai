@@ -2,16 +2,20 @@
 
 > **For agentic workers:** Use superpowers:subagent-driven-development to implement this plan task by task. Each task has a separate implementer and reviewer. The coordinator owns the shared contract and checks integration.
 
-**Goal**  
+**Goal**
+
 Deliver the Kitchen and Trash prototype with a configurable shared lineup, personal reminders, and peer approvals for Kitchen.
 
-**Architecture**  
+**Architecture**
+
 The Expo app reads the current household state and submits named actions over the existing Supabase connection. Postgres owns permissions, schedule dates, proof reviews, and handoffs. One scheduled Edge Function delivers both types of push notification.
 
-**Tech stack**  
+**Tech stack**
+
 Expo and React Native, TypeScript, Supabase Auth, PostgreSQL, Supabase Edge Functions and Cron, and Expo Push.
 
-**Spec**  
+**Spec**
+
 [ChoreAI kitchen and trash prototype](../specs/2026-12-07-choreai-rotation-design.md)
 
 ## Global constraints
@@ -47,10 +51,12 @@ The assignment read exposes `scheduled`, `open`, `awaiting_approval`, `needs_pho
 
 ### Task 1 — Local schema, roster, and preferences
 
-**Owner**  
+**Owner**
+
 Database implementer. Starts the prototype branch and defines the base schema used by Tasks 2 and 3.
 
-**Files**  
+**Files**
+
 Create `supabase/migrations/202612070001_choreai_prototype.sql` for the clean local baseline and `supabase/tests/01_household.test.sql`. Consolidate the three superseded prototype migrations on this branch. Their definitions remain accessible in Git. Adapt `supabase/setup/members.sql` for the new preferred order and admin roles. Use fictional credentials in local tests.
 
 - [ ] Write and run failing database tests. Verify the seeded order, non-admin write denial, exact roster permutation validation, stale reorder rejection, and preference isolation for both users and chores.
@@ -60,10 +66,12 @@ Create `supabase/migrations/202612070001_choreai_prototype.sql` for the clean lo
 
 ### Task 2 — Kitchen proof review, Trash completion, and app reads
 
-**Owner**  
+**Owner**
+
 Workflow implementer. Starts after Task 1’s schema and roles are reviewed.
 
-**Files**  
+**Files**
+
 Extend the local baseline, update `supabase/functions/submit-photo/index.ts`, and add `supabase/tests/02_rotation.test.sql`. This task owns the notification request records produced by workflow transactions. Task 3 handles their dispatch.
 
 - [ ] Write failing tests with fixed Phoenix timestamps. Verify independent first assignees, Tuesday 09:00 reminder after Tuesday 08:59 approval, Wednesday 09:00 reminder after Tuesday 09:01 approval, and a Trash completion Monday at 23:59 Phoenix that produces a Thursday reminder.
@@ -74,13 +82,16 @@ Extend the local baseline, update `supabase/functions/submit-photo/index.ts`, an
 
 ### Task 3 — Reminder and approval delivery
 
-**Owner**  
+**Owner**
+
 Notification implementer. Starts after Task 2 defines turn and approval request eligibility. Reuses the existing Expo provider, Cron setup, and device registration.
 
-**Files**  
+**Files**
+
 Extend the local baseline and update `supabase/functions/send-reminders/index.ts` and `supabase/setup/schedule.sql`. Add `supabase/tests/03_notifications.test.sql` and `supabase/functions/send-reminders/index.test.ts`.
 
-**Worker contract**  
+**Worker contract**
+
 `chore_claim_deliveries()` returns a bounded batch of delivery IDs and claim tokens. `chore_prepare_delivery(p_delivery_id uuid, p_claim_token uuid)` moves a valid claim into dispatch and returns a recipient token, message kind, and assignment ID. A stale claim yields no target. `chore_record_delivery(p_delivery_id uuid, p_claim_token uuid, p_outcome text, p_ticket_id text, p_error_code text)` records the result only for the matching claim. Preserve the existing receipt handling and invalid-token cleanup where compatible.
 
 - [ ] Write failing SQL and fake-provider tests. Check mute for chore reminders, independent approval delivery to the other three, one delivery per request and eligible device under concurrent claims, expiry or completion after claim, and no repeat-cadence advance when preparation skips a send.
@@ -91,10 +102,12 @@ Extend the local baseline and update `supabase/functions/send-reminders/index.ts
 
 ### Task 4 — Mobile setup, preferences, completion, and review
 
-**Owner**  
+**Owner**
+
 Mobile implementer. Starts after the database read and write contracts are stable. The coordinator can review this task alongside worker verification after Tasks 1 and 2 pass.
 
-**Files**  
+**Files**
+
 Update `App.tsx`, `src/backend.ts`, `src/models.ts`, `src/ChoreDetail.tsx`, and the generic editor route. Add `src/RotationSettings.tsx` and `src/ReminderSettings.tsx` only if needed to keep settings readable. Extend the existing mobile tests under `tests/`.
 
 - [ ] Write failing mobile tests for status mapping, allowed actions, proof attempt changes, and preserving the Today count through a Kitchen upload awaiting review.
@@ -105,10 +118,12 @@ Update `App.tsx`, `src/backend.ts`, `src/models.ts`, `src/ChoreDetail.tsx`, and 
 
 ### Task 5 — Integration verification and setup documentation
 
-**Owner**  
+**Owner**
+
 Integration implementer and a separate whole-branch reviewer. Starts after Tasks 1–4 pass their own checks.
 
-**Files**  
+**Files**
+
 Update `README.md` and `DECISIONS.md` with the new local setup and supported workflows. Keep operational steps separate from product rules in the spec.
 
 - [ ] Exercise a fresh local install with four test accounts. Initialize the two chores with different owners. Save a new order while both turns are active and verify that only subsequent handoffs use it.
