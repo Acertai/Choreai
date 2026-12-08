@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { currentPhoto, reviewProofId, statusOf, todayActivity } from '../src/models.ts';
+import { currentPhoto, overviewWithReminder, photoExpiryWindow, reviewProofId, statusOf, todayActivity } from '../src/models.ts';
 
 const today = '2026-12-07';
 
@@ -49,4 +49,20 @@ test('Today surfaces an outstanding peer review and counts only actual Phoenix c
   assert.deepEqual(todayActivity({
     ...overview, assignments: [{ ...pendingKitchen, actions: { can_vote: false } }],
   }).pendingReviews, []);
+});
+
+test('photo expiry uses the elapsed time from the assignment request despite a skewed wall clock', () => {
+  const photo = { photo_available: true, photo_remaining_ms: 300, photo_expires_at: '2026-12-07T10:00:00Z' };
+  assert.deepEqual(photoExpiryWindow(photo, 1000, 1100), { hideAt: 1300, refreshAt: 1401 });
+  assert.deepEqual(photoExpiryWindow(photo, 1000, 1500), { hideAt: 1300, refreshAt: 1801 });
+  assert.equal(photoExpiryWindow({ ...photo, photo_available: false }, 1000, 1100), null);
+});
+
+test('a saved reminder replaces a newer snapshot’s copy of the old preference', () => {
+  const kitchen = { kind: 'kitchen', preferred_time: '07:00:00', repeat_minutes: null, muted: false };
+  const trash = { kind: 'trash', preferred_time: '09:00:00', repeat_minutes: null, muted: false };
+  const refreshed = { preferences: [{ ...kitchen }, trash] };
+  const saved = { ...kitchen, preferred_time: '07:30:00', repeat_minutes: 30, muted: true };
+  assert.deepEqual(overviewWithReminder(refreshed, saved).preferences, [saved, trash]);
+  assert.deepEqual(refreshed.preferences, [kitchen, trash]);
 });

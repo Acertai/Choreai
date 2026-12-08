@@ -5,14 +5,13 @@ import { messageOf, reminderIntervalLabel, reminderIntervals, type ReminderPrefe
 import { Button, Card, Field, Notice, colors, styles } from './ui';
 
 export function ReminderSettings({
-  title, preference, refresh,
-}: { title: string; preference: ReminderPreference; refresh: () => void }) {
+  title, preference, onSaved,
+}: { title: string; preference: ReminderPreference; onSaved: (saved: ReminderPreference) => void }) {
   const [draft, setDraft] = useState<ReminderPreference | null>(null);
-  const [saved, setSaved] = useState<{ before: ReminderPreference; after: ReminderPreference }>();
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
   const [error, setError] = useState('');
-  const current = draft ?? (saved?.before === preference ? saved.after : preference);
+  const current = draft ?? preference;
 
   function update(change: Partial<ReminderPreference>) {
     setError('');
@@ -31,9 +30,8 @@ export function ReminderSettings({
     setError('');
     try {
       const after = await saveReminder({ ...draft, preferred_time: preferredTime });
-      setSaved({ before: preference, after });
+      onSaved(after);
       setDraft(null);
-      refresh();
     } catch (failure) {
       setError(messageOf(failure));
     } finally {

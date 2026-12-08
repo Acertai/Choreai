@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, StyleSheet, Text, View } from 'react-native';
 import { finishTrash, loadAssignment, loadPhoto, submitPhoto, voteOnProof } from './backend';
 import {
-  calendarDate, currentPhoto, householdTime, messageOf, reviewProofId, statusOf,
+  calendarDate, currentPhoto, householdTime, messageOf, photoExpiryWindow, reviewProofId, statusOf,
   type Assignment, type ProofPhoto, type Vote,
 } from './models';
 import { discardProof, pickProof, type Proof } from './proof';
@@ -17,10 +17,17 @@ export function ChoreDetail({
   assignmentId: string; today: string; timeZone: string; memberId: string; refreshVersion: number;
   onClose: () => void; refresh: () => void;
 }) {
-  const [result, setResult] = useState<{ version: number; assignment?: Assignment; error?: string }>();
-  const assignment = result?.version === refreshVersion ? result.assignment : undefined;
+  const [result, setResult] = useState<{
+    version: number; assignment?: Assignment; expiry?: ReturnType<typeof photoExpiryWindow>; error?: string;
+  }>();
+  const snapshot = result?.version === refreshVersion ? result : undefined;
+  const assignment = snapshot?.assignment;
+  const expiry = snapshot?.expiry;
+  const proofId = assignment?.proof?.id ?? null;
   const [draft, setDraft] = useState<Draft | null>(null);
   const [photo, setPhoto] = useState<ProofPhoto | null>(null);
+  const [expiredProofId, setExpiredProofId] = useState<string | null>(null);
+  const refreshedExpiry = useRef<string | null>(null);
   const [busy, setBusy] = useState<Operation | null>(null);
   const [error, setError] = useState('');
   const draftRef = useRef<Draft | null>(null);
@@ -37,15 +44,17 @@ export function ChoreDetail({
 
   useEffect(() => {
     let current = true;
+    const requestedAt = performance.now();
     loadAssignment(assignmentId).then((latest) => {
       if (!current) return;
+      const expiry = photoExpiryWindow(latest, requestedAt, performance.now());
       const pending = draftRef.current;
       if (pending && (!latest.actions.can_submit_photo || pending.replacesProofId !== (latest.proof?.id ?? null))) {
         if (pending.uploadId === latest.proof?.id) setError('');
         replaceDraft(null);
       }
       setPhoto((visible) => currentPhoto(latest, visible) ? visible : null);
-      setResult({ version: refreshVersion, assignment: latest });
+      setResult({ version: refreshVersion, assignment: latest, expiry });
     }).catch((failure) => {
       if (current) setResult({ version: refreshVersion, error: messageOf(failure) });
     });
@@ -53,14 +62,17 @@ export function ChoreDetail({
   }, [assignmentId, refreshVersion]);
 
   useEffect(() => {
-    if (!assignment?.photo_available || !assignment.photo_expires_at) return;
-    const remaining = Math.max(0, Date.parse(assignment.photo_expires_at) - Date.now());
-    const timer = setTimeout(() => {
-      setPhoto(null);
+    if (!proofId || !expiry || refreshedExpiry.current === proofId) return;
+    const hideTimer = setTimeout(() => {
+      setExpiredProofId(proofId);
+      setPhoto((visible) => visible?.proofId === proofId ? null : visible);
+    }, Math.max(0, expiry.hideAt - performance.now()));
+    const refreshTimer = setTimeout(() => {
+      refreshedExpiry.current = proofId;
       refresh();
-    }, remaining);
-    return () => clearTimeout(timer);
-  }, [assignment?.photo_available, assignment?.photo_expires_at, refresh]);
+    }, Math.max(0, expiry.refreshAt - performance.now()));
+    return () => { clearTimeout(hideTimer); clearTimeout(refreshTimer); };
+  }, [proofId, expiry, refresh]);
 
   function replaceDraft(next: Draft | null) {
     if (draftRef.current) discardProof(draftRef.current.uri);
@@ -85,7 +97,7 @@ export function ChoreDetail({
   }
 
   if (!assignment) {
-    const failure = result?.version === refreshVersion ? result.error : undefined;
+    const failure = snapshot?.error;
     return (
       <>
         <ScreenHeader title="Chore details" onBack={onClose} />
@@ -106,9 +118,8 @@ export function ChoreDetail({
   const awaitingReview = assignment.status === 'awaiting_approval';
   const needsPhoto = assignment.status === 'needs_photo';
   const voteProofId = reviewProofId(assignment);
-  const proofId = assignment.proof?.id ?? null;
   const expiresAt = assignment.photo_expires_at;
-  const showStoredPhoto = !!proofId && assignment.photo_available && !!expiresAt && Date.parse(expiresAt) > Date.now();
+  const showStoredPhoto = !!proofId && !!expiresAt && !!expiry && expiredProofId !== proofId && performance.now() < expiry.hideAt;
   const displayedPhoto = showStoredPhoto ? currentPhoto(assignment, photo) : null;
   const selected = draft?.replacesProofId === proofId ? draft : null;
 
@@ -130,12 +141,12 @@ export function ChoreDetail({
   }
 
   function showPhoto() {
-    if (!proofId) return;
+    if (!proofId || !expiry) return;
     return run('view', async () => {
       const picture = await loadPhoto(proofId);
       if (!mounted.current) return;
-      if (picture) setPhoto({ proofId, uri: picture });
-      else refresh();
+      if (picture && performance.now() < expiry.hideAt) setPhoto({ proofId, uri: picture });
+      if (!picture) refresh();
     });
   }
 

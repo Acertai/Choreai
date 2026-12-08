@@ -14,7 +14,7 @@ import { ReminderSettings } from './src/ReminderSettings';
 import { RotationSettings } from './src/RotationSettings';
 import { signOutOfDevice } from './src/device-sign-out';
 import {
-  calendarDate, householdTime, messageOf, statusOf, todayActivity, type Assignment, type Overview,
+  calendarDate, householdTime, messageOf, overviewWithReminder, statusOf, todayActivity, type Assignment, type Overview, type ReminderPreference,
 } from './src/models';
 import {
   disableReminders, enableReminders, remindersEnabled, syncReminderToken, watchReminderTaps,
@@ -163,8 +163,11 @@ function Today({ overview, open }: { overview: Overview; open: (id: string) => v
 }
 
 function Settings({
-  overview, refresh, onSignOut,
-}: { overview: Overview; refresh: () => Promise<void>; onSignOut: () => Promise<void> }) {
+  overview, refresh, onReminderSaved, onSignOut,
+}: {
+  overview: Overview; refresh: () => Promise<void>; onReminderSaved: (saved: ReminderPreference) => void;
+  onSignOut: () => Promise<void>;
+}) {
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [busy, setBusy] = useState<'reminders' | 'signout' | null>(null);
   const [denied, setDenied] = useState(false);
@@ -236,7 +239,7 @@ function Settings({
       </Card>
       {overview.chores.map((chore) => {
         const preference = overview.preferences.find(({ kind }) => kind === chore.kind);
-        return preference ? <ReminderSettings key={chore.kind} title={chore.title} preference={preference} refresh={refresh} /> : null;
+        return preference ? <ReminderSettings key={chore.kind} title={chore.title} preference={preference} onSaved={onReminderSaved} /> : null;
       })}
       <RotationSettings overview={overview} refresh={refresh} />
       <Card>
@@ -276,6 +279,12 @@ function Household({ userId }: { userId: string }) {
       if (version === refreshVersion.current) setRefreshing(false);
     }
   }, []);
+
+  function applyReminder(saved: ReminderPreference) {
+    if (!mounted.current) return;
+    setOverview((current) => current && overviewWithReminder(current, saved));
+    void refresh();
+  }
 
   const open = useCallback((id: string) => setAssignmentId(id), []);
   const close = useCallback(() => setAssignmentId(null), []);
@@ -355,7 +364,7 @@ function Household({ userId }: { userId: string }) {
                 <AssignmentRow key={assignment.id} assignment={assignment} overview={overview} open={() => open(assignment.id)} />
               )) : <Empty icon="check-circle" title="No completed chores yet" body="Completed Kitchen and Trash turns appear here." />}
             </>
-          ) : <Settings overview={overview} refresh={refresh} onSignOut={leaveHousehold} />}
+          ) : <Settings overview={overview} refresh={refresh} onReminderSaved={applyReminder} onSignOut={leaveHousehold} />}
       </ScrollView>
       {!assignmentId && (
         <View style={local.tabs}>

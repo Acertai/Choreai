@@ -70,6 +70,7 @@ begin
   assert result ->> 'status' = 'awaiting_approval' and (result -> 'proof' ->> 'id')::uuid = proof_id,
     'Kitchen submission pauses the assignment pending peer approval';
   assert (result -> 'proof' ->> 'expires_at')::timestamptz = '2026-12-14 09:00-07', 'photo expires seven days from upload';
+  assert (result ->> 'photo_remaining_ms')::bigint = 604800000, 'photo lifetime is relative to the server read time';
   assert (select array_agg(recipient_id order by recipient_id) from household.review_requests where review_requests.proof_id = (result -> 'proof' ->> 'id')::uuid)
     = array[dhaivat, drashya, manav], 'each other roommate has exactly one review request';
   assert (select bool_and(due_at = uploaded_at) from household.review_requests), 'reviews are due at upload';
@@ -100,7 +101,7 @@ begin
 
   result := household.vote(proof_id, drashya, 'approve', '2026-12-08 08:59-07');
   assert result ->> 'status' = 'complete' and (result ->> 'completed_at')::timestamptz = '2026-12-08 08:59-07', 'second approval completes the original turn';
-  assert household.vote(proof_id, drashya, 'approve', '2026-12-08 09:01-07') = result,
+  assert household.vote(proof_id, drashya, 'approve', '2026-12-08 09:01-07') - 'photo_remaining_ms' = result - 'photo_remaining_ms',
     'retrying the deciding vote returns the same completion';
   assert (select count(*) from household.assignments where kind = 'kitchen') = 2, 'only one successor is recorded';
   assert (select row(assignee, day, first_reminder_at) = row(manav, date '2026-12-08', timestamptz '2026-12-08 09:00-07')
@@ -220,10 +221,13 @@ begin
   exception when sqlstate 'PT409' then null;
   end;
   select * into turn from household.assignments where id = kitchen_id;
+  assert (household.assignment_json(turn, shubh, '2026-12-14 08:02:59-07') ->> 'photo_remaining_ms')::bigint = 1000,
+    'one second of photo access remains just before expiry';
   result := household.assignment_json(turn, shubh, '2026-12-14 08:03-07');
   assert result ->> 'status' = 'needs_photo' and not (result ->> 'photo_available')::boolean
     and (result -> 'actions' ->> 'can_submit_photo')::boolean,
     'at the expiry boundary reads reopen the turn and hide the bytes before cleanup';
+  assert (result ->> 'photo_remaining_ms')::bigint = 0, 'expired photos have no remaining lifetime';
   assert household.photo(second_proof, '2026-12-14 08:02:59-07') = jpeg,
     'photo remains accessible immediately before expiry';
   assert household.photo(second_proof, '2026-12-14 08:03-07') is null,

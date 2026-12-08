@@ -260,6 +260,8 @@ begin
     'had_photo', proof.id is not null,
     'photo_available', photo_available,
     'photo_expires_at', proof.expires_at,
+    'photo_remaining_ms', case when photo_available
+      then floor(extract(epoch from proof.expires_at - p_at) * 1000)::bigint else 0 end,
     'proof', case when proof.id is not null then jsonb_build_object(
       'id', proof.id,
       'state', proof_state,

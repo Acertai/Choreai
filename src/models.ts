@@ -24,6 +24,7 @@ export type Assignment = {
   had_photo: boolean;
   photo_available: boolean;
   photo_expires_at: string | null;
+  photo_remaining_ms: number;
   proof: {
     id: string;
     state: 'pending' | 'approved' | 'rejected' | 'expired';
@@ -59,6 +60,20 @@ export function reviewProofId(assignment: Assignment) {
 
 export function currentPhoto(assignment: Assignment, photo: ProofPhoto | null) {
   return assignment.photo_available && photo && photo.proofId === assignment.proof?.id ? photo.uri : null;
+}
+
+export function photoExpiryWindow(assignment: Assignment, requestedAt: number, receivedAt: number) {
+  if (!assignment.photo_available) return null;
+  // The server's sample falls between the request and response timestamps.
+  const remaining = assignment.photo_remaining_ms;
+  return { hideAt: requestedAt + remaining, refreshAt: receivedAt + remaining + 1 };
+}
+
+export function overviewWithReminder(overview: Overview, saved: ReminderPreference): Overview {
+  return {
+    ...overview,
+    preferences: overview.preferences.map((preference) => preference.kind === saved.kind ? saved : preference),
+  };
 }
 
 export function todayActivity(overview: Overview) {
