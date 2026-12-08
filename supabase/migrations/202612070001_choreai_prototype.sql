@@ -170,3 +170,441 @@ grant execute on function
   public.chore_save_lineup(uuid[], int), public.chore_save_preferences(text, time, int, boolean),
   public.chore_register_device(text), public.chore_unregister_device(text)
   to authenticated;
+
+create table household.proofs (
+  id uuid primary key,
+  assignment_id uuid not null references household.assignments,
+  attempt integer not null check (attempt > 0),
+  state text not null check (state in ('pending', 'approved', 'rejected', 'expired')),
+  uploaded_at timestamptz not null,
+  expires_at timestamptz not null check (expires_at > uploaded_at),
+  jpeg bytea check (octet_length(jpeg) between 4 and 614400),
+  unique (assignment_id, attempt)
+);
+create index proofs_expiring_with_bytes on household.proofs (expires_at) where jpeg is not null;
+
+create table household.proof_votes (
+  proof_id uuid not null references household.proofs,
+  member_id uuid not null references household.members,
+  decision text not null check (decision in ('approve', 'reject')),
+  voted_at timestamptz not null,
+  primary key (proof_id, member_id)
+);
+
+create table household.review_requests (
+  proof_id uuid not null references household.proofs,
+  recipient_id uuid not null references household.members,
+  due_at timestamptz not null,
+  primary key (proof_id, recipient_id)
+);
+
+create function household.current_proof(p_assignment_id uuid)
+returns household.proofs language sql stable set search_path = '' as $$
+  select proof.* from household.proofs proof
+  where proof.assignment_id = p_assignment_id
+  order by proof.attempt desc limit 1;
+$$;
+
+create function household.assignment_json(
+  p_assignment household.assignments, p_viewer_id uuid, p_at timestamptz
+)
+returns jsonb language plpgsql stable set search_path = '' as $$
+declare
+  proof household.proofs := household.current_proof(p_assignment.id);
+  proof_state text := proof.state;
+  photo_available boolean := proof.jpeg is not null and proof.expires_at > p_at;
+  approvals integer;
+  rejections integer;
+  viewer_vote text;
+  status text;
+  can_act boolean;
+begin
+  if proof_state = 'pending' and proof.expires_at <= p_at then
+    proof_state := 'expired';
+  end if;
+  status := case
+    when p_assignment.completed_at is not null then 'complete'
+    when greatest(p_assignment.assigned_at, p_assignment.opens_at) > p_at then 'scheduled'
+    when proof_state = 'pending' then 'awaiting_approval'
+    when proof_state in ('rejected', 'expired') then 'needs_photo'
+    else 'open'
+  end;
+  can_act := p_assignment.assignee = p_viewer_id and status in ('open', 'needs_photo');
+
+  if proof.id is not null then
+    select count(*) filter (where decision = 'approve'), count(*) filter (where decision = 'reject'),
+      max(decision) filter (where member_id = p_viewer_id)
+    into approvals, rejections, viewer_vote
+    from household.proof_votes where proof_id = proof.id;
+  end if;
+
+  return jsonb_build_object(
+    'id', p_assignment.id,
+    'kind', p_assignment.kind,
+    'day', p_assignment.day,
+    'title', (select title from household.chores where kind = p_assignment.kind),
+    'assignee_id', p_assignment.assignee,
+    'assignee_name', (select name from household.members where user_id = p_assignment.assignee),
+    'status', status,
+    'first_reminder_at', p_assignment.first_reminder_at,
+    'completed_at', p_assignment.completed_at,
+    'had_photo', proof.id is not null,
+    'photo_available', photo_available,
+    'photo_expires_at', proof.expires_at,
+    'proof', case when proof.id is not null then jsonb_build_object(
+      'id', proof.id,
+      'state', proof_state,
+      'uploaded_at', proof.uploaded_at,
+      'expires_at', proof.expires_at,
+      'approvals', approvals,
+      'rejections', rejections,
+      'viewer_vote', viewer_vote
+    ) end,
+    'actions', jsonb_build_object(
+      'can_submit_photo', can_act,
+      'can_vote', status = 'awaiting_approval' and p_assignment.assignee <> p_viewer_id and viewer_vote is null,
+      'can_finish_trash', can_act and p_assignment.kind = 'trash'
+    )
+  );
+end;
+$$;
+
+create function public.chore_assignment(p_assignment_id uuid)
+returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare
+  viewer household.members := household.current_member();
+  turn household.assignments;
+begin
+  select * into turn from household.assignments where id = p_assignment_id;
+  if not found then
+    raise exception 'Chore turn not found.' using errcode = 'PT404';
+  end if;
+  return household.assignment_json(turn, viewer.user_id, statement_timestamp());
+end;
+$$;
+
+create function public.chore_overview()
+returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare
+  viewer household.members := household.current_member();
+  p_at constant timestamptz := statement_timestamp();
+begin
+  return (
+    select jsonb_build_object(
+      'today', (p_at at time zone settings.time_zone)::date,
+      'time_zone', settings.time_zone,
+      'member', jsonb_build_object('id', viewer.user_id, 'name', viewer.name, 'position', viewer.position, 'is_admin', viewer.is_admin),
+      'members', household.roster_json(),
+      'lineup_revision', settings.lineup_revision,
+      'chores', (
+        select jsonb_agg(jsonb_build_object('kind', kind, 'title', title, 'initialized',
+          exists (select from household.assignments where assignments.kind = chores.kind)) order by kind)
+        from household.chores
+      ),
+      'assignments', (
+        select coalesce(jsonb_agg(household.assignment_json(turn, viewer.user_id, p_at) order by kind), '[]'::jsonb)
+        from household.assignments turn where completed_at is null
+      ),
+      'history', (
+        select coalesce(jsonb_agg(household.assignment_json(turn, viewer.user_id, p_at) order by completed_at desc, id), '[]'::jsonb)
+        from household.assignments turn where completed_at is not null
+      ),
+      'preferences', (
+        select jsonb_agg(jsonb_build_object(
+          'kind', chore.kind,
+          'preferred_time', coalesce(pref.preferred_time, time '09:00'),
+          'repeat_minutes', pref.repeat_minutes,
+          'muted', coalesce(pref.muted, false)
+        ) order by chore.kind)
+        from household.chores chore
+        left join household.preferences pref on pref.kind = chore.kind and pref.member_id = viewer.user_id
+      )
+    )
+    from household.settings settings
+  );
+end;
+$$;
+
+create function household.first_reminder(
+  p_kind text, p_day date, p_earliest timestamptz, p_preferred_time time, p_time_zone text
+)
+returns timestamptz language sql stable set search_path = '' as $$
+  select ((
+    case when p_kind = 'trash' then p_day + 3
+      when (p_day + p_preferred_time) at time zone p_time_zone < p_earliest then p_day + 1
+      else p_day
+    end
+  ) + p_preferred_time) at time zone p_time_zone;
+$$;
+
+create function household.start_assignment(
+  p_kind text, p_member_id uuid, p_day date, p_at timestamptz, p_time_zone text
+)
+returns household.assignments language plpgsql volatile set search_path = '' as $$
+declare
+  turn household.assignments;
+  opens_at timestamptz := case when p_kind = 'kitchen' then p_day::timestamp at time zone p_time_zone else p_at end;
+  preferred_time time;
+begin
+  select pref.preferred_time into preferred_time from household.preferences pref
+  where pref.member_id = p_member_id and pref.kind = p_kind;
+
+  insert into household.assignments (kind, day, assignee, assigned_at, opens_at, first_reminder_at)
+  values (p_kind, p_day, p_member_id, p_at, opens_at,
+    household.first_reminder(p_kind, p_day, greatest(p_at, opens_at), coalesce(preferred_time, time '09:00'), p_time_zone))
+  returning * into turn;
+  return turn;
+end;
+$$;
+
+-- Caller holds the settings lock. The existing assignment and the successor
+-- become visible together with the proof or Trash completion that caused them.
+create function household.complete_assignment(
+  p_assignment household.assignments, p_at timestamptz, p_time_zone text
+)
+returns household.assignments language plpgsql volatile set search_path = '' as $$
+declare
+  turn household.assignments;
+  successor uuid;
+  successor_day date := (p_at at time zone p_time_zone)::date;
+begin
+  select candidate.user_id into strict successor
+  from household.members candidate
+  cross join household.members prior
+  where prior.user_id = p_assignment.assignee
+  order by (candidate.position <= prior.position), candidate.position limit 1;
+
+  if p_assignment.kind = 'kitchen' then
+    successor_day := greatest(successor_day, p_assignment.day + 1);
+  end if;
+
+  update household.assignments set completed_at = p_at where id = p_assignment.id returning * into turn;
+  perform household.start_assignment(turn.kind, successor, successor_day, p_at, p_time_zone);
+  return turn;
+end;
+$$;
+
+-- Only private transactions accept an explicit time, for fixed-time tests.
+-- Public RPCs take the server clock after acquiring the workflow lock.
+create function household.set_first_assignee(p_kind text, p_member_id uuid, p_at timestamptz default null)
+returns jsonb language plpgsql volatile set search_path = '' as $$
+declare
+  settings household.settings;
+  turn household.assignments;
+begin
+  perform household.require_admin();
+  settings := household.lock_settings();
+  p_at := coalesce(p_at, clock_timestamp());
+
+  if not exists (select from household.chores where kind = p_kind)
+     or not exists (select from household.members where user_id = p_member_id) then
+    raise exception 'Choose a chore and a household member.' using errcode = '22023';
+  end if;
+
+  select * into turn from household.assignments
+  where kind = p_kind order by day, assigned_at limit 1;
+  if found then
+    if turn.assignee <> p_member_id then
+      raise exception 'This chore already has a first assignee.' using errcode = 'PT409';
+    end if;
+  else
+    turn := household.start_assignment(p_kind, p_member_id, (p_at at time zone settings.time_zone)::date, p_at, settings.time_zone);
+  end if;
+  return household.assignment_json(turn, auth.uid(), p_at);
+end;
+$$;
+
+create function public.chore_set_first_assignee(p_kind text, p_member_id uuid)
+returns jsonb language sql security definer set search_path = '' as $$
+  select household.set_first_assignee(p_kind, p_member_id);
+$$;
+
+create function household.finish_trash(p_assignment_id uuid, p_member_id uuid, p_at timestamptz default null)
+returns jsonb language plpgsql volatile set search_path = '' as $$
+declare
+  settings household.settings := household.lock_settings();
+  turn household.assignments;
+begin
+  p_at := coalesce(p_at, clock_timestamp());
+  select * into turn from household.assignments where id = p_assignment_id and assignee = p_member_id and kind = 'trash';
+  if not found then
+    raise exception 'Only the Trash assignee can finish this turn.' using errcode = '42501';
+  end if;
+
+  if turn.completed_at is null then
+    if greatest(turn.assigned_at, turn.opens_at) > p_at then
+      raise exception 'This turn has not opened yet.' using errcode = 'PT409';
+    end if;
+    turn := household.complete_assignment(turn, p_at, settings.time_zone);
+  end if;
+  return household.assignment_json(turn, p_member_id, p_at);
+end;
+$$;
+
+create function public.chore_finish_trash(p_assignment_id uuid)
+returns jsonb language sql security definer set search_path = '' as $$
+  select household.finish_trash(p_assignment_id, (household.current_member()).user_id);
+$$;
+
+create function household.submit_photo(
+  p_assignment_id uuid, p_member_id uuid, p_upload_id uuid, p_jpeg_base64 text, p_at timestamptz default null
+)
+returns jsonb language plpgsql volatile set search_path = '' as $$
+declare
+  settings household.settings := household.lock_settings();
+  turn household.assignments;
+  proof household.proofs;
+  upload_assignment_id uuid;
+  photo bytea;
+begin
+  p_at := coalesce(p_at, clock_timestamp());
+  select * into turn from household.assignments where id = p_assignment_id and assignee = p_member_id;
+  if not found then
+    raise exception 'Only the assigned household member can submit proof.' using errcode = '42501';
+  end if;
+  if p_upload_id is null then
+    raise exception 'Provide an upload ID.' using errcode = '22023';
+  end if;
+
+  select assignment_id into upload_assignment_id from household.proofs where id = p_upload_id;
+  if found then
+    if upload_assignment_id <> turn.id then
+      raise exception 'That upload ID is already used.' using errcode = 'PT409';
+    end if;
+    return household.assignment_json(turn, p_member_id, p_at);
+  end if;
+
+  if turn.completed_at is not null or greatest(turn.assigned_at, turn.opens_at) > p_at then
+    raise exception 'This turn cannot accept a photo right now.' using errcode = 'PT409';
+  end if;
+  proof := household.current_proof(turn.id);
+  if proof.state = 'pending' then
+    if proof.expires_at > p_at then
+      raise exception 'This photo is still awaiting approval.' using errcode = 'PT409';
+    end if;
+    update household.proofs set state = 'expired' where id = proof.id;
+  end if;
+
+  if p_jpeg_base64 is null or length(p_jpeg_base64) > 819200 then
+    raise exception 'Provide a valid JPEG photo under 600 KB.' using errcode = '22023';
+  end if;
+  photo := decode(p_jpeg_base64, 'base64');
+  if octet_length(photo) not between 4 and 614400 or substring(photo for 2) <> decode('ffd8', 'hex') then
+    raise exception 'Provide a valid JPEG photo under 600 KB.' using errcode = '22023';
+  end if;
+
+  insert into household.proofs (id, assignment_id, attempt, state, uploaded_at, expires_at, jpeg)
+  values (p_upload_id, turn.id, coalesce(proof.attempt, 0) + 1,
+    case when turn.kind = 'kitchen' then 'pending' else 'approved' end,
+    p_at, p_at + interval '168 hours', photo);
+
+  if turn.kind = 'kitchen' then
+    insert into household.review_requests (proof_id, recipient_id, due_at)
+    select p_upload_id, user_id, p_at from household.members where user_id <> turn.assignee;
+  else
+    turn := household.complete_assignment(turn, p_at, settings.time_zone);
+  end if;
+  return household.assignment_json(turn, p_member_id, p_at);
+end;
+$$;
+
+create function public.chore_submit_photo(
+  p_assignment_id uuid, p_member_id uuid, p_upload_id uuid, p_jpeg_base64 text
+)
+returns jsonb language sql security definer set search_path = '' as $$
+  select household.submit_photo(p_assignment_id, p_member_id, p_upload_id, p_jpeg_base64);
+$$;
+
+create function household.vote(p_proof_id uuid, p_member_id uuid, p_decision text, p_at timestamptz default null)
+returns jsonb language plpgsql volatile set search_path = '' as $$
+declare
+  settings household.settings := household.lock_settings();
+  turn household.assignments;
+  proof household.proofs;
+  prior_decision text;
+  votes_for_decision integer;
+begin
+  p_at := coalesce(p_at, clock_timestamp());
+  if p_decision is null or p_decision not in ('approve', 'reject') then
+    raise exception 'Choose approve or reject.' using errcode = '22023';
+  end if;
+  select * into proof from household.proofs where id = p_proof_id;
+  if not found then
+    raise exception 'This photo is no longer awaiting review.' using errcode = 'PT409';
+  end if;
+  select * into turn from household.assignments where id = proof.assignment_id;
+  if turn.kind <> 'kitchen' or turn.assignee = p_member_id
+     or not exists (select from household.members where user_id = p_member_id) then
+    raise exception 'Only Kitchen peers can vote on this photo.' using errcode = '42501';
+  end if;
+  if (household.current_proof(turn.id)).id <> proof.id
+     or proof.state = 'expired' or (proof.state = 'pending' and proof.expires_at <= p_at) then
+    raise exception 'This photo is no longer awaiting review.' using errcode = 'PT409';
+  end if;
+
+  select decision into prior_decision from household.proof_votes where proof_id = proof.id and member_id = p_member_id;
+  if found then
+    if prior_decision <> p_decision then
+      raise exception 'You already voted on this photo.' using errcode = 'PT409';
+    end if;
+    return household.assignment_json(turn, p_member_id, p_at);
+  end if;
+  if proof.state <> 'pending' or turn.completed_at is not null or p_at < proof.uploaded_at then
+    raise exception 'This photo is no longer awaiting review.' using errcode = 'PT409';
+  end if;
+
+  insert into household.proof_votes (proof_id, member_id, decision, voted_at)
+  values (proof.id, p_member_id, p_decision, p_at);
+  select count(*) into votes_for_decision from household.proof_votes where proof_id = proof.id and decision = p_decision;
+  if votes_for_decision = 2 then
+    if p_decision = 'approve' then
+      update household.proofs set state = 'approved' where id = proof.id;
+      turn := household.complete_assignment(turn, p_at, settings.time_zone);
+    else
+      update household.proofs set state = 'rejected' where id = proof.id;
+    end if;
+  end if;
+  return household.assignment_json(turn, p_member_id, p_at);
+end;
+$$;
+
+create function public.chore_vote(p_proof_id uuid, p_decision text)
+returns jsonb language sql security definer set search_path = '' as $$
+  select household.vote(p_proof_id, (household.current_member()).user_id, p_decision);
+$$;
+
+create function household.photo(p_proof_id uuid, p_at timestamptz)
+returns text language sql stable set search_path = '' as $$
+  select replace(encode(jpeg, 'base64'), chr(10), '') from household.proofs where id = p_proof_id and expires_at > p_at;
+$$;
+
+create function public.chore_photo(p_proof_id uuid)
+returns text language plpgsql security definer set search_path = '' as $$
+begin
+  perform household.current_member();
+  return household.photo(p_proof_id, clock_timestamp());
+end;
+$$;
+
+create function household.purge_photos(p_at timestamptz)
+returns void language sql volatile set search_path = '' as $$
+  update household.proofs set jpeg = null where expires_at <= p_at and jpeg is not null;
+$$;
+
+create function public.chore_purge()
+returns void language sql security definer set search_path = '' as $$
+  select household.purge_photos(clock_timestamp());
+$$;
+
+revoke execute on all functions in schema household from public, anon, authenticated, service_role;
+revoke execute on function
+  public.chore_assignment(uuid), public.chore_overview(), public.chore_set_first_assignee(text, uuid),
+  public.chore_finish_trash(uuid), public.chore_vote(uuid, text), public.chore_photo(uuid),
+  public.chore_submit_photo(uuid, uuid, uuid, text), public.chore_purge()
+  from public, anon, authenticated, service_role;
+grant execute on function
+  public.chore_assignment(uuid), public.chore_overview(), public.chore_set_first_assignee(text, uuid),
+  public.chore_finish_trash(uuid), public.chore_vote(uuid, text), public.chore_photo(uuid)
+  to authenticated;
+grant execute on function public.chore_submit_photo(uuid, uuid, uuid, text), public.chore_purge()
+  to service_role;

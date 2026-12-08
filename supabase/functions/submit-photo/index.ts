@@ -21,7 +21,7 @@ async function readSmallJson(request: Request) {
     }
     text += decoder.decode(value, { stream: true });
   }
-  return JSON.parse(text + decoder.decode()) as { assignmentId?: unknown; photo?: unknown } | null;
+  return JSON.parse(text + decoder.decode()) as { assignmentId?: unknown; uploadId?: unknown; photo?: unknown } | null;
 }
 
 function isJpeg(base64: string) {
@@ -49,21 +49,27 @@ export async function handleSubmitPhoto(request: Request) {
   try {
     submission = await readSmallJson(request);
     if (typeof submission?.assignmentId !== 'string' || !uuid.test(submission.assignmentId) ||
-        typeof submission.photo !== 'string' || !isJpeg(submission.photo)) {
+        typeof submission.uploadId !== 'string' || !uuid.test(submission.uploadId)) {
+      return Response.json({ error: 'Provide a valid assignment ID and upload ID.' }, { status: 400 });
+    }
+    if (typeof submission.photo !== 'string' || !isJpeg(submission.photo)) {
       return Response.json({ error: 'Choose a valid JPEG photo under 600 KB.' }, { status: 400 });
     }
   } catch {
     return Response.json({ error: 'This image could not be read. Choose another photo.' }, { status: 400 });
   }
 
-  const { data, error } = await adminClient().rpc('chore_complete', {
+  const { data, error } = await adminClient().rpc('chore_submit_photo', {
     p_assignment_id: submission.assignmentId,
     p_member_id: user.id,
+    p_upload_id: submission.uploadId,
     p_jpeg_base64: submission.photo,
   });
   if (error) {
     if (error.code === '42501') return Response.json({ error: error.message }, { status: 403 });
-    console.error('Completion failed', error.code);
+    if (error.code === 'PT409') return Response.json({ error: error.message }, { status: 409 });
+    if (error.code === '22023') return Response.json({ error: error.message }, { status: 400 });
+    console.error('Photo submission failed', error.code);
     return Response.json({ error: 'Your photo could not be saved. Please try again.' }, { status: 500 });
   }
   return Response.json(data);
