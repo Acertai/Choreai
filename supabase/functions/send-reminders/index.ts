@@ -7,6 +7,7 @@ type Target = {
   assignment_id: string;
   token: string;
   kind: 'reminder' | 'review';
+  chore_title?: string;
   web_push?: Subscription;
 };
 type PushResult = { status: 'ok' | 'error'; id?: string; details?: { error?: string } };
@@ -14,9 +15,9 @@ type DeliveryState = 'accepted' | 'delivered' | 'failed' | 'ambiguous';
 type Rpc = (name: string, parameters?: Record<string, unknown>) =>
   PromiseLike<{ data: unknown; error: { code?: string; message: string } | null }>;
 
-const copy: Record<Target['kind'], { title: string; body: string }> = {
-  reminder: { title: 'Chore reminder', body: 'Your chore is ready to complete.' },
-  review: { title: 'Kitchen photo ready for review', body: 'A roommate is waiting for your vote.' },
+const notificationBody: Record<Target['kind'], string> = {
+  reminder: 'Your chore is ready to complete.',
+  review: 'A roommate is waiting for your vote.',
 };
 
 const rejectionStatuses = new Set([400, 401, 403, 404, 405, 413, 415, 422, 429]);
@@ -86,7 +87,10 @@ async function sendOne(rpc: Rpc, fetcher: typeof fetch, claim: Claim) {
   const target = (data as Target[])[0];
   if (!target) return { outcome: 'skipped', recorded: true } as const;
 
-  const message = { ...copy[target.kind], kind: target.kind, assignmentId: target.assignment_id };
+  const title = target.kind === 'review'
+    ? `${target.chore_title ?? 'Chore'} photo ready for review`
+    : target.chore_title ?? 'Chore reminder';
+  const message = { title, body: notificationBody[target.kind], kind: target.kind, assignmentId: target.assignment_id };
   if (target.web_push) {
     const result = await sendWebPush(fetcher, target.web_push, message)
       .catch(() => ({ outcome: 'ambiguous', errorCode: 'WebPushRequestFailed' } as const));
@@ -101,7 +105,8 @@ async function sendOne(rpc: Rpc, fetcher: typeof fetch, claim: Claim) {
   try {
     const ticket = await expoRequest<PushResult>(fetcher, 'send', {
       to: target.token,
-      ...copy[target.kind],
+      title: message.title,
+      body: message.body,
       sound: 'default',
       channelId: 'chore-reminders',
       ttl: 300,

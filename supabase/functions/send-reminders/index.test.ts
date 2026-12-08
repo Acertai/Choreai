@@ -1,3 +1,6 @@
+import { Buffer } from 'node:buffer';
+import { createECDH, randomBytes } from 'node:crypto';
+import ece from 'npm:http_ece@1.2.0';
 // @ts-types="npm:@types/web-push@3.6.4"
 import webPush from 'npm:web-push@3.6.7';
 
@@ -30,24 +33,21 @@ Deno.test('encrypted browser pushes complete without receipts and expired subscr
   const previous = Object.keys(environment).map((name) => [name, Deno.env.get(name)] as const);
   for (const [name, value] of Object.entries(environment)) Deno.env.set(name, value);
   try {
-    const clientKeys = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
-    const publicBytes = await crypto.subtle.exportKey('raw', clientKeys.publicKey);
-    const toBase64Url = (data: Uint8Array) =>
-      btoa(String.fromCharCode(...data)).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+    const receiver = createECDH('prime256v1');
+    const p256dh = receiver.generateKeys().toString('base64url');
+    const auth = randomBytes(16).toString('base64url');
     const recorded = new Map<string, unknown>();
+    const titles: string[] = [];
     const rpc: Rpc = async (name, params) => {
       if (name === 'chore_claim_deliveries') return {
         data: ['active', 'expired'].map((id) => ({ id, claim_token: id + '-claim' })), error: null,
       };
       if (name === 'chore_prepare_delivery') return {
         data: [{
-          assignment_id: 'turn', kind: 'review', token: 'web:fixture',
+          assignment_id: 'turn', kind: 'review', token: 'web:fixture', chore_title: 'Wipe the mirrors',
           web_push: {
             endpoint: 'https://web.push.apple.com/' + params?.p_delivery_id,
-            keys: {
-              p256dh: toBase64Url(new Uint8Array(publicBytes)),
-              auth: toBase64Url(crypto.getRandomValues(new Uint8Array(16))),
-            },
+            keys: { p256dh, auth },
           },
         }], error: null,
       };
@@ -68,10 +68,13 @@ Deno.test('encrypted browser pushes complete without receipts and expired subscr
       assert(headers.get('authorization')?.startsWith('vapid '), 'Expected VAPID authorization');
       assert(options?.body instanceof Uint8Array, 'Expected binary encrypted content');
       assert(!new TextDecoder().decode(options.body).includes('assignmentId'), 'Expected an encrypted payload');
+      const decrypted = ece.decrypt(Buffer.from(options.body), { privateKey: receiver, authSecret: auth });
+      titles.push(JSON.parse(decrypted.toString('utf8')).title);
       return new Response(null, { status: String(url).endsWith('/expired') ? 410 : 201 });
     };
     const response = await runWorker(rpc, fetcher);
     equal(response.status, 200);
+    equal(titles, ['Wipe the mirrors photo ready for review', 'Wipe the mirrors photo ready for review']);
     equal(recorded.get('active'), ['delivered', null]);
     equal(recorded.get('expired'), ['failed', 'DeviceNotRegistered']);
   } finally {
@@ -82,7 +85,7 @@ Deno.test('encrypted browser pushes complete without receipts and expired subscr
   }
 });
 
-Deno.test('both notification kinds link to assignment details and stale claims never call Expo', async () => {
+Deno.test('notifications identify the configured chore and link to assignment details', async () => {
   const recorded: unknown[] = [];
   const sent: unknown[] = [];
   const rpc: Rpc = async (name, params) => {
@@ -97,7 +100,10 @@ Deno.test('both notification kinds link to assignment details and stale claims n
       const kind = String(params?.p_delivery_id).split('-')[0];
       equal(params, { p_delivery_id: `${kind}-claim`, p_claim_token: `${kind}-secret` });
       return { data: kind === 'stale' ? [] : [
-        { assignment_id: `${kind}-assignment`, kind, token: `ExpoPushToken[${kind}]` },
+        {
+          assignment_id: `${kind}-assignment`, kind, token: `ExpoPushToken[${kind}]`,
+          chore_title: kind === 'reminder' ? 'Water the plants' : 'Clean the bathroom',
+        },
       ], error: null };
     }
     if (name === 'chore_record_delivery') {
@@ -110,15 +116,21 @@ Deno.test('both notification kinds link to assignment details and stale claims n
   const fetcher: typeof fetch = async (url, options) => {
     assert(String(url).endsWith('/send'), 'Expected one Expo send');
     const message = JSON.parse(String(options?.body));
-    sent.push({ to: message.to, channelId: message.channelId, data: message.data });
+    sent.push({ to: message.to, channelId: message.channelId, title: message.title, data: message.data });
     return Response.json({ data: { status: 'ok', id: `${message.data.kind}-ticket` } });
   };
   const response = await runWorker(rpc, fetcher);
   equal(response.status, 200);
   const summary = await response.json();
   equal(sent, [
-    { to: 'ExpoPushToken[reminder]', channelId: 'chore-reminders', data: { kind: 'reminder', assignmentId: 'reminder-assignment' } },
-    { to: 'ExpoPushToken[review]', channelId: 'chore-reminders', data: { kind: 'review', assignmentId: 'review-assignment' } },
+    {
+      to: 'ExpoPushToken[reminder]', channelId: 'chore-reminders', title: 'Water the plants',
+      data: { kind: 'reminder', assignmentId: 'reminder-assignment' },
+    },
+    {
+      to: 'ExpoPushToken[review]', channelId: 'chore-reminders', title: 'Clean the bathroom photo ready for review',
+      data: { kind: 'review', assignmentId: 'review-assignment' },
+    },
   ]);
   equal(recorded, ['reminder', 'review'].map((kind) => ({
     p_delivery_id: `${kind}-claim`,
