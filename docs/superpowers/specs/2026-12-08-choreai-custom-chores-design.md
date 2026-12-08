@@ -54,6 +54,16 @@ When Kitchen turns finish on schedule, a Monday assignee is up again Friday in t
 - A personal reminder edit can update unsent reminders, subject to the current turn's opening time. If opening was tied to its first reminder time, use the opening time assigned to that turn even after an edit.
 - The first release covers the two date rules above. A fixed weekday schedule for weekend house cleaning can be designed when we take up that chore.
 
+## Database and rollout
+
+ChoreAI serves one private household. Keep one set of household settings and make the roster work with a variable number of roommates. The first rollout can use the same four provisioned accounts.
+
+Give each chore a stable ID. A chore stores the editable rules. A turn records who was assigned, which requirements applied, and when the work was completed. Preferences belong to a roommate and a chore. Proofs belong to a turn, and votes belong to a specific proof. Archiving a chore preserves its history.
+
+Add a migration from the current Kitchen and Trash schema and test it both on a fresh database and on one populated with accounts, active turns, approvals, photos, and history. Apply the complete migration chain to the new hosted project once the configurable model passes those checks.
+
+After launch, apply new schema changes to that same project with versioned migrations. Keep applied migration files in Git. For a change that replaces a field or table, add the new structure, copy the existing data, switch the app over, then retire the old structure in a later migration. Rehearse each upgrade on a populated test database before applying it to the hosted project.
+
 ## Checks before calling it done
 
 - An admin can create a chore from the app, preview the order, choose the first assignee, and finish a full rotation. A shared reorder applies on the next handoff. A custom rotation can leave people out and keeps its own order.
