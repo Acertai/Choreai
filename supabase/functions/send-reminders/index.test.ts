@@ -15,7 +15,7 @@ function equal(actual: unknown, expected: unknown) {
 }
 
 type Rpc = (name: string, parameters?: Record<string, unknown>) =>
-  Promise<{ data: unknown; error: null }>;
+  Promise<{ data: unknown; error: { message: string } | null }>;
 
 Deno.test('both notification kinds link to assignment details and stale claims never call Expo', async () => {
   const recorded: unknown[] = [];
@@ -145,3 +145,110 @@ Deno.test('Expo ticket rejections are definitive and receipts close only their m
     ambiguous: 0, workerErrors: 0, receiptsChecked: true,
   });
 });
+
+Deno.test('receipt-only Expo outages count as provider failures and return 502', async () => {
+  const rpc: Rpc = async (name) => {
+    if (name === 'chore_claim_deliveries') return { data: [], error: null };
+    if (name === 'chore_due_receipts') return { data: [
+      { id: 'receipt-claim', claim_token: 'receipt-secret', ticket_id: 'old-ticket', stale: false },
+    ], error: null };
+    throw new Error(`Unexpected RPC ${name}`);
+  };
+  let requests = 0;
+  const fetcher: typeof fetch = async (url) => {
+    assert(String(url).endsWith('/getReceipts'), 'Expected only the receipt poll');
+    requests += 1;
+    return new Response(null, { status: 503 });
+  };
+
+  const response = await runWorker(rpc, fetcher);
+  equal(response.status, 502);
+  equal(requests, 1);
+  equal(await response.json(), {
+    attempted: 0, accepted: 0, skipped: 0, providerFailures: 1,
+    ambiguous: 0, workerErrors: 0, receiptsChecked: false,
+  });
+});
+
+Deno.test('receipt RPC failures count as worker errors without reaching Expo', async () => {
+  const rpc: Rpc = async (name) => {
+    if (name === 'chore_claim_deliveries') return { data: [], error: null };
+    if (name === 'chore_due_receipts') return { data: null, error: { message: 'Database unavailable' } };
+    throw new Error(`Unexpected RPC ${name}`);
+  };
+  let requests = 0;
+  const fetcher: typeof fetch = async () => {
+    requests += 1;
+    return new Response(null, { status: 503 });
+  };
+  const response = await runWorker(rpc, fetcher);
+  equal(response.status, 500);
+  equal(requests, 0);
+  equal(await response.json(), {
+    attempted: 0, accepted: 0, skipped: 0, providerFailures: 0,
+    ambiguous: 0, workerErrors: 1, receiptsChecked: false,
+  });
+});
+
+function singleSend(recordDelivery: Rpc): Rpc {
+  return async (name, params) => {
+    if (name === 'chore_claim_deliveries') return { data: [{ id: 'claim', claim_token: 'secret' }], error: null };
+    if (name === 'chore_prepare_delivery') return { data: [
+      { assignment_id: 'turn', kind: 'reminder', token: 'ExpoPushToken[recipient]' },
+    ], error: null };
+    if (name === 'chore_due_receipts') return { data: [], error: null };
+    if (name === 'chore_record_delivery') return recordDelivery(name, params);
+    throw new Error(`Unexpected RPC ${name}`);
+  };
+}
+
+Deno.test('a send outage still counts when recording the ambiguous result also fails', async () => {
+  let sends = 0;
+  const rpc = singleSend(async () => ({ data: null, error: { message: 'Database unavailable' } }));
+  const fetcher: typeof fetch = async () => {
+    sends += 1;
+    throw new DOMException('The Expo request timed out', 'TimeoutError');
+  };
+
+  const response = await runWorker(rpc, fetcher);
+  equal(response.status, 502);
+  equal(sends, 1);
+  equal(await response.json(), {
+    attempted: 1, accepted: 0, skipped: 0, providerFailures: 1,
+    ambiguous: 1, workerErrors: 1, receiptsChecked: true,
+  });
+});
+
+const requestFailures = [
+  { name: 'structured throttle rejection', response: () =>
+    Response.json({ errors: [{ code: 'TOO_MANY_REQUESTS', message: 'Project rate limit reached' }] }, { status: 429 }),
+    outcome: 'failed', code: 'TOO_MANY_REQUESTS' },
+  { name: 'bare 401 rejection', response: () => new Response(null, { status: 401 }),
+    outcome: 'failed', code: 'ExpoHTTP401' },
+  { name: 'bare 400 rejection', response: () => new Response(null, { status: 400 }),
+    outcome: 'failed', code: 'ExpoHTTP400' },
+  { name: 'HTTP timeout', response: () => new Response(null, { status: 408 }),
+    outcome: 'ambiguous', code: 'ExpoRequestFailed' },
+  { name: 'unreadable successful response', response: () => new Response('<html>Proxy response</html>'),
+    outcome: 'ambiguous', code: 'ExpoRequestFailed' },
+] as const;
+
+for (const failure of requestFailures) {
+  Deno.test(`Expo ${failure.name} is recorded as ${failure.outcome}`, async () => {
+    const recorded: unknown[] = [];
+    const rpc = singleSend(async (_, params) => {
+      recorded.push(params);
+      return { data: true, error: null };
+    });
+
+    const response = await runWorker(rpc, async () => failure.response());
+    equal(response.status, 502);
+    equal(recorded, [{
+      p_delivery_id: 'claim',
+      p_claim_token: 'secret',
+      p_outcome: failure.outcome,
+      p_ticket_id: null,
+      p_error_code: failure.code,
+    }]);
+  });
+}
