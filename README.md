@@ -34,6 +34,14 @@ In **Settings**, each chore has its own controls. Set a time and choose one remi
 
 Follow the push setup below to verify background notifications. Android emulators need Google Play services for this test. For a final check, test camera capture and push delivery on the household’s actual phones. [Expo push setup](https://docs.expo.dev/push-notifications/push-notifications-setup/)
 
+## Install the web app
+
+Use `pnpm web` to preview locally. To share it with the household:
+
+1. Set up the Supabase backend above with both migrations. Generate one Web Push key pair with `npx web-push generate-vapid-keys --json`. Set `WEB_PUSH_PUBLIC_KEY`, `WEB_PUSH_PRIVATE_KEY`, and `WEB_PUSH_SUBJECT` (a real contact such as `mailto:your-address@example.com`) in the Edge Function secrets. Keep the key pair stable for existing installs.
+2. Set `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, and `EXPO_PUBLIC_WEB_PUSH_KEY` (the matching public VAPID key only) for the web build. Run `pnpm build:web` and publish `dist/` at the root of an HTTPS site, such as a Cloudflare Pages project. [Expo web publishing](https://docs.expo.dev/guides/publishing-websites/) · [Cloudflare Pages](https://developers.cloudflare.com/pages/)
+3. On iPhone (iOS 16.4 or later), open the link in Safari and select **Share → Add to Home Screen**. On Pixel, open the same link in Chrome and select **Install app** or **Add to Home screen** from the browser menu. Open ChoreAI from its icon, sign in, and select **Enable reminders** in **Settings**. [Apple Web Push requirements](https://developer.apple.com/documentation/usernotifications/sending-web-push-notifications-in-web-apps-and-browsers)
+
 ## Build and test on phones
 
 1. Install Node and pnpm, then run `pnpm install --frozen-lockfile` and `pnpm typecheck`.
@@ -51,13 +59,13 @@ Follow the push setup below to verify background notifications. Android emulator
 
 ## Verification
 
-Use `pnpm test` and `pnpm typecheck` for the app. Type-check both Edge Function entry points with Deno, and run the notification tests with a fake Expo provider.
+Use `pnpm test` and `pnpm typecheck` for the app. Type-check both Edge Function entry points with Deno, and run the notification tests with simulated push providers.
 
 ```bash
 deno check --no-lock --node-modules-dir=none supabase/functions/submit-photo/index.ts supabase/functions/send-reminders/index.ts
 deno test --no-lock --node-modules-dir=none --allow-env supabase/functions/send-reminders/index.test.ts
 ```
 
-Run the SQL assertions in [supabase/tests](supabase/tests) against a fresh, disposable local database. Use `psql -X -v ON_ERROR_STOP=1` from the repository root after applying the baseline migration. The concurrency fixtures need a PostgreSQL owner who can install `dblink` and connect through the server's local Unix socket.
+Run the SQL assertions in [supabase/tests](supabase/tests) against a fresh, disposable local database. Use `psql -X -v ON_ERROR_STOP=1` from the repository root after applying both migrations. The concurrency fixtures need a PostgreSQL owner who can install `dblink` and connect through the server's local Unix socket.
 
 The prototype was verified with four local Supabase Auth accounts, a JPEG upload through the photo function, and a fake Expo provider. Physical-device notifications, native camera access, and store submission remain separate checks.

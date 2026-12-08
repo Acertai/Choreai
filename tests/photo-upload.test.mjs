@@ -42,6 +42,7 @@ nativeMock('expo-image-manipulator', {
   }) },
 });
 nativeMock('react-native-url-polyfill/auto', {});
+nativeMock('react-native', { Platform: { OS: 'ios' } });
 mock.module('@react-native-async-storage/async-storage', { exports: { default: {} } });
 mock.module(storageUrl, { exports: { sessionStorage: {}, removeLegacySessions: async () => {} } });
 mock.module('@supabase/supabase-js', { exports: {

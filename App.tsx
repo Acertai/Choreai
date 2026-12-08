@@ -90,6 +90,9 @@ function SignIn({ mode, switchMode }: { mode: BackendMode; switchMode: (mode: Ba
             });
           }} />
       )}
+      {Platform.OS === 'web' && !window.matchMedia('(display-mode: standalone)').matches && (
+        <Notice message="Install ChoreAI from your browser menu. On iPhone, open Safari and choose Add to Home Screen." />
+      )}
       <PrivacyLink />
     </ScrollView>
   );
@@ -233,7 +236,9 @@ function Settings({
           <Button title="Enable reminders" icon="bell" onPress={enable}
             disabled={busy === 'signout' || enabled === null && !error} busy={busy === 'reminders'} />
         )}
-        {(enabled || denied) && <Button title="Open phone settings" icon="settings" onPress={() => {
+        {Platform.OS === 'web' && denied &&
+          <Notice message="Allow notifications in this browser or in your phone’s notification settings." />}
+        {Platform.OS !== 'web' && (enabled || denied) && <Button title="Open phone settings" icon="settings" onPress={() => {
           Linking.openSettings().catch((failure) => setError(messageOf(failure)));
         }} secondary />}
       </Card>
@@ -312,6 +317,7 @@ function Household({ userId }: { userId: string }) {
   }, [open, refresh, userId]);
 
   useEffect(() => {
+    if (Platform.OS === 'web') return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (!assignmentId) return false;
       close();
@@ -355,7 +361,12 @@ function Household({ userId }: { userId: string }) {
         {assignmentId ? (
           <ChoreDetail assignmentId={assignmentId} today={overview.today} timeZone={overview.time_zone}
             memberId={overview.member.id} refreshVersion={detailVersion} onClose={close} refresh={refresh} />
-        ) : tab === 'Today' ? <Today overview={overview} open={open} />
+        ) : tab === 'Today' ? (
+          <>
+            <Today overview={overview} open={open} />
+            {Platform.OS === 'web' && <Button title="Refresh" onPress={refresh} busy={refreshing} secondary />}
+          </>
+        )
           : tab === 'History' ? (
             <>
               <Brand />

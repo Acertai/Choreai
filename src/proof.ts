@@ -2,10 +2,15 @@ import { randomUUID } from 'expo-crypto';
 import { File } from 'expo-file-system';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
+import { Platform } from 'react-native';
 
 export type Proof = { uri: string; base64: string; uploadId: string };
 
 export function discardProof(uri: string) {
+  if (Platform.OS === 'web') {
+    if (uri.startsWith('blob:')) URL.revokeObjectURL(uri);
+    return;
+  }
   try {
     const file = new File(uri);
     if (file.exists) file.delete();
@@ -15,7 +20,7 @@ export function discardProof(uri: string) {
 }
 
 export async function pickProof(fromCamera: boolean): Promise<Proof | null> {
-  if (fromCamera) {
+  if (fromCamera && Platform.OS !== 'web') {
     const permission = await ImagePicker.requestCameraPermissionsAsync();
     if (!permission.granted) throw new Error('Allow camera access in phone settings, or choose a photo from your library.');
   }

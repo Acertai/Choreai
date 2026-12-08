@@ -1,8 +1,14 @@
 import { adminClient } from '../_shared/supabase.ts';
+import { sendWebPush, type Subscription } from './web-push.ts';
 
 type Claim = { id: string; claim_token: string };
 type DueReceipt = Claim & { ticket_id: string; stale: boolean };
-type Target = { assignment_id: string; token: string; kind: 'reminder' | 'review' };
+type Target = {
+  assignment_id: string;
+  token: string;
+  kind: 'reminder' | 'review';
+  web_push?: Subscription;
+};
 type PushResult = { status: 'ok' | 'error'; id?: string; details?: { error?: string } };
 type DeliveryState = 'accepted' | 'delivered' | 'failed' | 'ambiguous';
 type Rpc = (name: string, parameters?: Record<string, unknown>) =>
@@ -79,6 +85,15 @@ async function sendOne(rpc: Rpc, fetcher: typeof fetch, claim: Claim) {
 
   const target = (data as Target[])[0];
   if (!target) return { outcome: 'skipped', recorded: true } as const;
+
+  const message = { ...copy[target.kind], kind: target.kind, assignmentId: target.assignment_id };
+  if (target.web_push) {
+    const result = await sendWebPush(fetcher, target.web_push, message)
+      .catch(() => ({ outcome: 'ambiguous', errorCode: 'WebPushRequestFailed' } as const));
+    const recorded = await record(rpc, claim, result.outcome, undefined, 'errorCode' in result ? result.errorCode : undefined)
+      .catch(() => false);
+    return { outcome: result.outcome === 'delivered' ? 'accepted' : result.outcome, recorded };
+  }
 
   let outcome: 'accepted' | 'failed' | 'ambiguous';
   let ticketId: string | undefined;

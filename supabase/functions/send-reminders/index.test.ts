@@ -1,3 +1,6 @@
+// @ts-types="npm:@types/web-push@3.6.4"
+import webPush from 'npm:web-push@3.6.7';
+
 const serve = Object.getOwnPropertyDescriptor(Deno, 'serve');
 Object.defineProperty(Deno, 'serve', { value: () => {}, configurable: true });
 const { runWorker } = await import('./index.ts').finally(() => {
@@ -16,6 +19,68 @@ function equal(actual: unknown, expected: unknown) {
 
 type Rpc = (name: string, parameters?: Record<string, unknown>) =>
   Promise<{ data: unknown; error: { message: string } | null }>;
+
+Deno.test('encrypted browser pushes complete without receipts and expired subscriptions are retired', async () => {
+  const keys = webPush.generateVAPIDKeys();
+  const environment = {
+    WEB_PUSH_PUBLIC_KEY: keys.publicKey,
+    WEB_PUSH_PRIVATE_KEY: keys.privateKey,
+    WEB_PUSH_SUBJECT: 'mailto:chores@example.invalid',
+  };
+  const previous = Object.keys(environment).map((name) => [name, Deno.env.get(name)] as const);
+  for (const [name, value] of Object.entries(environment)) Deno.env.set(name, value);
+  try {
+    const clientKeys = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+    const publicBytes = await crypto.subtle.exportKey('raw', clientKeys.publicKey);
+    const toBase64Url = (data: Uint8Array) =>
+      btoa(String.fromCharCode(...data)).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+    const recorded = new Map<string, unknown>();
+    const rpc: Rpc = async (name, params) => {
+      if (name === 'chore_claim_deliveries') return {
+        data: ['active', 'expired'].map((id) => ({ id, claim_token: id + '-claim' })), error: null,
+      };
+      if (name === 'chore_prepare_delivery') return {
+        data: [{
+          assignment_id: 'turn', kind: 'review', token: 'web:fixture',
+          web_push: {
+            endpoint: 'https://web.push.apple.com/' + params?.p_delivery_id,
+            keys: {
+              p256dh: toBase64Url(new Uint8Array(publicBytes)),
+              auth: toBase64Url(crypto.getRandomValues(new Uint8Array(16))),
+            },
+          },
+        }], error: null,
+      };
+      if (name === 'chore_record_delivery') {
+        equal(params?.p_ticket_id, null);
+        recorded.set(String(params?.p_delivery_id), [params?.p_outcome, params?.p_error_code]);
+        return { data: true, error: null };
+      }
+      if (name === 'chore_due_receipts') return { data: [], error: null };
+      throw new Error(`Unexpected RPC ${name}`);
+    };
+    const fetcher: typeof fetch = async (url, options) => {
+      equal(new URL(String(url)).hostname, 'web.push.apple.com');
+      equal(options?.method, 'POST');
+      equal(options?.redirect, 'error');
+      const headers = new Headers(options?.headers);
+      equal(headers.get('content-encoding'), 'aes128gcm');
+      assert(headers.get('authorization')?.startsWith('vapid '), 'Expected VAPID authorization');
+      assert(options?.body instanceof Uint8Array, 'Expected binary encrypted content');
+      assert(!new TextDecoder().decode(options.body).includes('assignmentId'), 'Expected an encrypted payload');
+      return new Response(null, { status: String(url).endsWith('/expired') ? 410 : 201 });
+    };
+    const response = await runWorker(rpc, fetcher);
+    equal(response.status, 200);
+    equal(recorded.get('active'), ['delivered', null]);
+    equal(recorded.get('expired'), ['failed', 'DeviceNotRegistered']);
+  } finally {
+    for (const [name, value] of previous) {
+      if (value === undefined) Deno.env.delete(name);
+      else Deno.env.set(name, value);
+    }
+  }
+});
 
 Deno.test('both notification kinds link to assignment details and stale claims never call Expo', async () => {
   const recorded: unknown[] = [];

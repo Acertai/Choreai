@@ -1,4 +1,5 @@
 import jpeg from 'npm:jpeg-js@0.4.4';
+import { corsHeaders } from 'https://esm.sh/@supabase/supabase-js@2.120.0/cors';
 import { adminClient, signedInUser } from '../_shared/supabase.ts';
 
 const maxPhotoBytes = 600 * 1024;
@@ -40,23 +41,28 @@ function isJpeg(base64: string) {
   return image.width > 0 && image.height > 0;
 }
 
+function photoResponse(body: unknown, init: ResponseInit = {}) {
+  return Response.json(body, { ...init, headers: corsHeaders });
+}
+
 export async function handleSubmitPhoto(request: Request) {
-  if (request.method !== 'POST') return Response.json({ error: 'Use POST.' }, { status: 405 });
+  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders });
+  if (request.method !== 'POST') return photoResponse({ error: 'Use POST.' }, { status: 405 });
   const user = await signedInUser(request);
-  if (!user) return Response.json({ error: 'Sign in to submit a photo.' }, { status: 401 });
+  if (!user) return photoResponse({ error: 'Sign in to submit a photo.' }, { status: 401 });
 
   let submission;
   try {
     submission = await readSmallJson(request);
     if (typeof submission?.assignmentId !== 'string' || !uuid.test(submission.assignmentId) ||
         typeof submission.uploadId !== 'string' || !uuid.test(submission.uploadId)) {
-      return Response.json({ error: 'Provide a valid assignment ID and upload ID.' }, { status: 400 });
+      return photoResponse({ error: 'Provide a valid assignment ID and upload ID.' }, { status: 400 });
     }
     if (typeof submission.photo !== 'string' || !isJpeg(submission.photo)) {
-      return Response.json({ error: 'Choose a valid JPEG photo under 600 KB.' }, { status: 400 });
+      return photoResponse({ error: 'Choose a valid JPEG photo under 600 KB.' }, { status: 400 });
     }
   } catch {
-    return Response.json({ error: 'This image could not be read. Choose another photo.' }, { status: 400 });
+    return photoResponse({ error: 'This image could not be read. Choose another photo.' }, { status: 400 });
   }
 
   const { data, error } = await adminClient().rpc('chore_submit_photo', {
@@ -66,13 +72,13 @@ export async function handleSubmitPhoto(request: Request) {
     p_jpeg_base64: submission.photo,
   });
   if (error) {
-    if (error.code === '42501') return Response.json({ error: error.message }, { status: 403 });
-    if (error.code === 'PT409') return Response.json({ error: error.message }, { status: 409 });
-    if (error.code === '22023') return Response.json({ error: error.message }, { status: 400 });
+    if (error.code === '42501') return photoResponse({ error: error.message }, { status: 403 });
+    if (error.code === 'PT409') return photoResponse({ error: error.message }, { status: 409 });
+    if (error.code === '22023') return photoResponse({ error: error.message }, { status: 400 });
     console.error('Photo submission failed', error.code);
-    return Response.json({ error: 'Your photo could not be saved. Please try again.' }, { status: 500 });
+    return photoResponse({ error: 'Your photo could not be saved. Please try again.' }, { status: 500 });
   }
-  return Response.json(data);
+  return photoResponse(data);
 }
 
 Deno.serve(handleSubmitPhoto);

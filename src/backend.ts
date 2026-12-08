@@ -129,6 +129,15 @@ export async function registerDevice(token: string) {
   if (error) throw error;
 }
 
+export async function registerWebDevice(memberId: string, endpoint: string, p256dh: string, auth: string) {
+  const { data, error } = await apiClient().rpc('chore_register_web_device', {
+    p_member_id: memberId, p_endpoint: endpoint, p_p256dh: p256dh, p_auth: auth,
+  });
+  if (error) throw error;
+  if (typeof data !== 'string') throw new Error('Web push registration could not be confirmed.');
+  return data;
+}
+
 export async function unregisterDevice(token: string, signal?: AbortSignal) {
   const request = apiClient().rpc('chore_unregister_device', { p_token: token });
   const { error } = await (signal ? request.abortSignal(signal) : request);

@@ -22,6 +22,7 @@ const config: ExpoConfig = {
     ...(androidServices ? { googleServicesFile: androidServices } : {}),
     adaptiveIcon: { foregroundImage: './assets/adaptive-icon.png', backgroundColor: '#1D473D' },
   },
+  web: { bundler: 'metro', output: 'single' },
   plugins: [
     'expo-secure-store',
     ['expo-image-picker', {
