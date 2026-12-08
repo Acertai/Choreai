@@ -1,7 +1,8 @@
 import 'react-native-url-polyfill/auto';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient, FunctionsHttpError, isAuthRetryableFetchError, processLock } from '@supabase/supabase-js';
-import { defaultReminderIntervalMinutes, type Assignment, type ChoreSchedule, type Overview } from './models';
+import type { Assignment, ChoreKind, Lineup, Overview, ReminderPreference, Vote } from './models';
+import type { Proof } from './proof';
 import { removeLegacySessions, sessionStorage } from './session-storage';
 
 export type BackendMode = 'household' | 'review';
@@ -72,26 +73,42 @@ export async function loadAssignment(id: string) {
   return data as Assignment;
 }
 
-export async function saveChore(chore: Omit<ChoreSchedule, 'id'> & { id?: string }) {
-  const { error } = await apiClient().rpc('chore_save', {
-    p_chore_id: chore.id ?? null,
-    p_title: chore.title,
-    p_instructions: chore.instructions,
-    p_starts_on: chore.starts_on,
-    p_first_reminder: chore.first_reminder,
-    p_rotation_offset: chore.rotation_offset,
-    p_reminder_interval_minutes: chore.reminder_interval_minutes ?? defaultReminderIntervalMinutes,
+export async function saveLineup(memberIds: string[], expectedRevision: number) {
+  const { data, error } = await apiClient().rpc('chore_save_lineup', {
+    p_member_ids: memberIds, p_expected_revision: expectedRevision,
   });
   if (error) throw error;
+  return data as Lineup;
 }
 
-export async function archiveChore(id: string) {
-  const { error } = await apiClient().rpc('chore_archive', { p_chore_id: id });
+export async function setFirstAssignee(kind: ChoreKind, memberId: string) {
+  const { error } = await apiClient().rpc('chore_set_first_assignee', { p_kind: kind, p_member_id: memberId });
   if (error) throw error;
 }
 
-export async function submitPhoto(assignmentId: string, photo: string) {
-  const { data, error } = await apiClient().functions.invoke<Assignment>('submit-photo', { body: { assignmentId, photo } });
+export async function saveReminder(preference: ReminderPreference) {
+  const { data, error } = await apiClient().rpc('chore_save_preferences', {
+    p_kind: preference.kind,
+    p_preferred_time: preference.preferred_time,
+    p_repeat_minutes: preference.repeat_minutes,
+    p_muted: preference.muted,
+  });
+  if (error) throw error;
+  return data as ReminderPreference;
+}
+
+export async function finishTrash(assignmentId: string) {
+  const { error } = await apiClient().rpc('chore_finish_trash', { p_assignment_id: assignmentId });
+  if (error) throw error;
+}
+
+export async function voteOnProof(proofId: string, decision: Vote) {
+  const { error } = await apiClient().rpc('chore_vote', { p_proof_id: proofId, p_decision: decision });
+  if (error) throw error;
+}
+
+export async function submitPhoto(assignmentId: string, { uploadId, base64 }: Proof) {
+  const { data, error } = await apiClient().functions.invoke<Assignment>('submit-photo', { body: { assignmentId, uploadId, photo: base64 } });
   if (error instanceof FunctionsHttpError) {
     const body = await error.context.json().catch(() => null) as { error?: string } | null;
     throw new Error(body?.error ?? 'Your photo could not be saved. Please try again.');
@@ -101,8 +118,8 @@ export async function submitPhoto(assignmentId: string, photo: string) {
   return data;
 }
 
-export async function loadPhoto(id: string) {
-  const { data, error } = await apiClient().rpc('chore_photo', { p_assignment_id: id });
+export async function loadPhoto(proofId: string) {
+  const { data, error } = await apiClient().rpc('chore_photo', { p_proof_id: proofId });
   if (error) throw error;
   return typeof data === 'string' ? 'data:image/jpeg;base64,' + data.replace(/\s/g, '') : null;
 }

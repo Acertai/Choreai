@@ -8,6 +8,8 @@ const notificationModule = new URL('../src/native-notifications.ts', import.meta
 const backendModule = new URL('../src/backend.ts', import.meta.url).href;
 let member = 'household-member';
 let online = false;
+let lastResponse;
+let notificationListener;
 
 const hooks = registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -27,6 +29,12 @@ mock.module('expo-constants', { exports: { default: {} } });
 mock.module('expo-notifications', { exports: {
   setNotificationHandler: () => {},
   getPermissionsAsync: async () => ({ granted: true }),
+  addNotificationResponseReceivedListener: (listener) => {
+    notificationListener = listener;
+    return { remove: () => { notificationListener = null; } };
+  },
+  getLastNotificationResponse: () => lastResponse,
+  clearLastNotificationResponse: () => { lastResponse = null; },
 } });
 mock.module('react-native', { exports: { Platform: { OS: 'ios' } } });
 mock.module(backendModule, { exports: {
@@ -37,7 +45,7 @@ mock.module(backendModule, { exports: {
   },
 } });
 
-const { disableReminders, remindersEnabled, syncReminderToken } = await import(notificationModule);
+const { disableReminders, remindersEnabled, syncReminderToken, watchReminderTaps } = await import(notificationModule);
 hooks.deregister();
 
 test('failed notification cleanup is retried when the original account returns', async () => {
@@ -56,4 +64,21 @@ test('failed notification cleanup is retried when the original account returns',
   await syncReminderToken(member);
   assert.deepEqual([...registrations], [['review-token', 'review-member']]);
   assert.equal(await remindersEnabled(member), false);
+});
+
+test('worker review and reminder notifications open the assignment on cold and active taps', () => {
+  const response = (kind, assignmentId) => ({
+    notification: { request: { content: { data: { kind, assignmentId } } } },
+  });
+  const kitchen = 'a4ce2d52-83ae-41f8-9daf-d5dc68282e72';
+  const trash = '05ff2b2f-b604-4051-b3fc-af4a4e1abc2a';
+  const opened = [];
+  lastResponse = response('review', kitchen);
+  const stopWatching = watchReminderTaps((id) => opened.push(id));
+  notificationListener(response('reminder', trash));
+
+  assert.deepEqual(opened, [kitchen, trash]);
+  assert.equal(lastResponse, null);
+  stopWatching();
+  assert.equal(notificationListener, null);
 });

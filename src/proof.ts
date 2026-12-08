@@ -1,8 +1,9 @@
+import { randomUUID } from 'expo-crypto';
 import { File } from 'expo-file-system';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 
-export type Proof = { uri: string; base64: string };
+export type Proof = { uri: string; base64: string; uploadId: string };
 
 export function discardProof(uri: string) {
   try {
@@ -34,7 +35,7 @@ export async function pickProof(fromCamera: boolean): Promise<Proof | null> {
       }
       const rendered = await image.renderAsync();
       const { uri, base64 } = await rendered.saveAsync({ base64: true, compress: compression, format: SaveFormat.JPEG });
-      if (base64 && base64.length <= 819200) return { uri, base64 };
+      if (base64 && base64.length <= 819200) return { uri, base64, uploadId: randomUUID() };
       discardProof(uri);
     }
     throw new Error('This photo is too large. Try taking a new one.');

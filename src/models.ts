@@ -1,43 +1,65 @@
-export type Member = { id: string; name: string; is_admin: boolean };
-export type RotationMember = { name: string; position: number };
+export type Member = { id: string; name: string; position: number; is_admin: boolean };
+export type ChoreKind = 'kitchen' | 'trash';
+export type Vote = 'approve' | 'reject';
 
-export const defaultReminderIntervalMinutes = 60;
-export const reminderIntervals = [5, 15, 30, defaultReminderIntervalMinutes, 120, 240] as const;
+export const reminderIntervals = [5, 15, 30, 60, 120, 240] as const;
+
+export type ReminderPreference = {
+  kind: ChoreKind;
+  preferred_time: string;
+  repeat_minutes: number | null;
+  muted: boolean;
+};
 
 export type Assignment = {
   id: string;
+  kind: ChoreKind;
   day: string;
   title: string;
-  instructions: string;
   assignee_id: string;
   assignee_name: string;
+  status: 'scheduled' | 'open' | 'awaiting_approval' | 'needs_photo' | 'complete';
   first_reminder_at: string;
-  reminder_interval_minutes?: number;
   completed_at: string | null;
+  had_photo: boolean;
   photo_available: boolean;
   photo_expires_at: string | null;
+  proof: {
+    id: string;
+    state: 'pending' | 'approved' | 'rejected' | 'expired';
+    uploaded_at: string;
+    expires_at: string;
+    approvals: number;
+    rejections: number;
+    viewer_vote: Vote | null;
+  } | null;
+  actions: { can_submit_photo: boolean; can_vote: boolean; can_finish_trash: boolean };
 };
 
-export type ChoreSchedule = {
-  id: string;
-  title: string;
-  instructions: string;
-  starts_on: string;
-  first_reminder: string;
-  reminder_interval_minutes?: number;
-  rotation_offset: number;
-  rotation_started?: boolean;
+export type Lineup = {
+  members: Member[];
+  lineup_revision: number;
 };
 
-export type Overview = {
+export type Overview = Lineup & {
   today: string;
   time_zone: string;
   member: Member;
-  members: RotationMember[];
   assignments: Assignment[];
   history: Assignment[];
-  chores: ChoreSchedule[];
+  chores: { kind: ChoreKind; title: string; initialized: boolean }[];
+  preferences: ReminderPreference[];
 };
+
+export type ProofPhoto = { proofId: string; uri: string };
+
+export function reviewProofId(assignment: Assignment) {
+  return assignment.kind === 'kitchen' && assignment.actions.can_vote ? assignment.proof?.id ?? null : null;
+}
+
+export function currentPhoto(assignment: Assignment, photo: ProofPhoto | null) {
+  return assignment.photo_available && photo && photo.proofId === assignment.proof?.id ? photo.uri : null;
+}
 
 export function todayActivity(overview: Overview) {
   const formatter = new Intl.DateTimeFormat('en-US', {
@@ -64,8 +86,7 @@ export function todayActivity(overview: Overview) {
   return {
     assignments: visible,
     completedCount: visible.filter(completedToday).length,
-    // The overview only returns the latest 50 history records.
-    countIsLowerBound: recentCompletions.length === 50,
+    pendingReviews: overview.assignments.filter((assignment) => reviewProofId(assignment)),
   };
 }
 
@@ -82,16 +103,21 @@ export function householdTime(time: string, zone: string, withDay = false) {
   }).format(new Date(time));
 }
 
-export function reminderIntervalLabel(minutes = defaultReminderIntervalMinutes) {
+export function reminderIntervalLabel(minutes: number | null) {
+  if (minutes === null) return 'No repeats';
   if (minutes < 60) return `${minutes} minutes`;
   const hours = minutes / 60;
   return `${hours} ${hours === 1 ? 'hour' : 'hours'}`;
 }
 
 export function statusOf(assignment: Assignment, today: string) {
-  if (assignment.completed_at) return 'Done';
-  if (assignment.day < today) return 'Overdue';
-  return 'Open';
+  switch (assignment.status) {
+    case 'complete': return 'Done';
+    case 'awaiting_approval': return 'Awaiting approval';
+    case 'needs_photo': return 'New photo needed';
+    case 'scheduled': return 'Scheduled';
+    case 'open': return assignment.kind === 'kitchen' && assignment.day < today ? 'Overdue' : 'Open';
+  }
 }
 
 export function messageOf(error: unknown) {

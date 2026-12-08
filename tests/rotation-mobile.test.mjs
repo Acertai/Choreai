@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { currentPhoto, reviewProofId, statusOf, todayActivity } from '../src/models.ts';
+
+const today = '2026-12-07';
+
+test('assignment labels follow server state before interpreting a late Kitchen date', () => {
+  const oldKitchen = { kind: 'kitchen', day: '2026-12-05' };
+  assert.equal(statusOf({ ...oldKitchen, status: 'awaiting_approval' }, today), 'Awaiting approval');
+  assert.equal(statusOf({ ...oldKitchen, status: 'needs_photo' }, today), 'New photo needed');
+  assert.equal(statusOf({ ...oldKitchen, status: 'open' }, today), 'Overdue');
+  assert.equal(statusOf({ ...oldKitchen, status: 'scheduled' }, today), 'Scheduled');
+  assert.equal(statusOf({ ...oldKitchen, status: 'complete' }, today), 'Done');
+  assert.equal(statusOf({ ...oldKitchen, kind: 'trash', status: 'open' }, today), 'Open');
+});
+
+test('a vote and the visible image belong to the currently eligible Kitchen submission', () => {
+  const proof = { id: 'first-upload', viewer_vote: null };
+  const review = { kind: 'kitchen', status: 'awaiting_approval', proof, photo_available: true, actions: { can_vote: true } };
+  const photo = { proofId: proof.id, uri: 'data:image/jpeg;base64,first' };
+  assert.equal(reviewProofId(review), 'first-upload');
+  assert.equal(currentPhoto(review, photo), photo.uri);
+
+  const voted = { ...review, actions: { can_vote: false }, proof: { ...proof, viewer_vote: 'reject' } };
+  assert.equal(reviewProofId(voted), null);
+  assert.equal(reviewProofId({ ...review, kind: 'trash' }), null);
+  assert.equal(currentPhoto({ ...review, photo_available: false }, photo), null);
+
+  const replacement = { ...review, proof: { id: 'new-upload', viewer_vote: null } };
+  assert.equal(reviewProofId(replacement), 'new-upload');
+  assert.equal(currentPhoto(replacement, photo), null);
+});
+
+test('Today surfaces an outstanding peer review and counts only actual Phoenix completions', () => {
+  const pendingKitchen = {
+    id: 'kitchen', kind: 'kitchen', day: '2026-12-06', status: 'awaiting_approval',
+    assignee_id: 'cook', completed_at: null, proof: { id: 'proof' }, actions: { can_vote: true },
+  };
+  const completedTrash = {
+    id: 'trash', kind: 'trash', day: '2026-12-02', status: 'complete',
+    assignee_id: 'other', completed_at: '2026-12-08T06:59:59Z',
+  };
+  const overview = {
+    today, time_zone: 'America/Phoenix', member: { id: 'reviewer' },
+    assignments: [pendingKitchen], history: [completedTrash],
+  };
+  assert.deepEqual(todayActivity(overview).pendingReviews.map(({ id }) => id), ['kitchen']);
+  assert.equal(todayActivity(overview).completedCount, 1);
+  assert.deepEqual(todayActivity({
+    ...overview, assignments: [{ ...pendingKitchen, actions: { can_vote: false } }],
+  }).pendingReviews, []);
+});

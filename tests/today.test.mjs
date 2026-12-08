@@ -24,10 +24,9 @@ test('Today includes overdue completions by household date and counts each turn 
 
   assert.deepEqual(result.assignments.map(({ id }) => id), ['open', 'today', 'overdue']);
   assert.equal(result.completedCount, 2);
-  assert.equal(result.countIsLowerBound, false);
 });
 
-test('Today marks a potentially incomplete count when all 50 history results are from today', () => {
+test('Today counts all 50 completions returned from the current day', () => {
   const history = Array.from({ length: 50 }, (_, i) => turn(String(i), '2026-12-05', '2026-12-06T17:00:00Z'));
 
   const result = todayActivity({
@@ -37,5 +36,5 @@ test('Today marks a potentially incomplete count when all 50 history results are
   });
 
   assert.equal(result.completedCount, 50);
-  assert.equal(result.countIsLowerBound, true);
+  assert.equal(result.assignments.length, 50);
 });
