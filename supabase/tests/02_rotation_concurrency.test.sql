@@ -18,7 +18,7 @@ insert into auth.users (id, email) values
 
 set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000001';
-select (public.chore_set_first_assignee('kitchen', '00000000-0000-4000-8000-000000000003') ->> 'id') as kitchen_id \gset
+select (public.chore_start('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-000000000003') ->> 'id') as kitchen_id \gset
 set local role service_role;
 select public.chore_submit_photo(:'kitchen_id', '00000000-0000-4000-8000-000000000003',
   '00000000-0000-4000-8000-000000000006', '/9j/2Q==') as pending \gset
@@ -83,17 +83,17 @@ begin
     perform dblink_disconnect(contender);
   end loop;
   assert successes = 1 and stale_votes = 1, 'only one of the competing second approvals wins';
-  assert (select count(*) from household.assignments where kind = 'kitchen') = 2,
+  assert (select count(*) from household.assignments where chore_id = '00000000-0000-4000-8000-000000000101') = 2,
     'two simultaneous second approvals create exactly one successor';
   assert (select assignee = '00000000-0000-4000-8000-000000000004'::uuid
-          from household.assignments where kind = 'kitchen' and completed_at is null),
+          from household.assignments where chore_id = '00000000-0000-4000-8000-000000000101' and completed_at is null),
     'the single successor follows the household lineup';
 end;
 $$;
 
 begin;
 select id as successor_id from household.assignments
-where kind = 'kitchen' and completed_at is null and assignee = '00000000-0000-4000-8000-000000000004' \gset
+where chore_id = '00000000-0000-4000-8000-000000000101' and completed_at is null and assignee = '00000000-0000-4000-8000-000000000004' \gset
 delete from household.review_requests where proof_id = '00000000-0000-4000-8000-000000000006';
 delete from household.proof_votes where proof_id = '00000000-0000-4000-8000-000000000006';
 delete from household.proofs where id = '00000000-0000-4000-8000-000000000006';

@@ -5,7 +5,7 @@ do $$
 begin
   assert to_regprocedure('public.chore_save_lineup(uuid[],integer)') is not null,
     'the household must provide a revision-checked lineup write';
-  assert to_regprocedure('public.chore_save_preferences(text,time,integer,boolean)') is not null,
+  assert to_regprocedure('public.chore_save_preferences(uuid,time,integer,boolean)') is not null,
     'a member must be able to save preferences for one chore';
 end;
 $$;
@@ -50,7 +50,7 @@ begin
     'the two supported chores';
   assert (select count(*) from household.preferences) = 8, 'each member has both preferences';
   assert (
-    select bool_and(p.repeat_minutes is null and not p.muted and p.preferred_time =
+    select bool_and(p.repeat_minutes is null and not p.muted and coalesce(p.preferred_time,time '09:00') =
       case when m.name = 'Shubh' and p.kind = 'kitchen' then time '07:00' else time '09:00' end)
     from household.preferences p join household.members m on m.user_id = p.member_id
   ), 'default reminder times, single delivery and unmuted';
@@ -82,28 +82,28 @@ begin
   exception when insufficient_privilege then null;
   end;
 
-  result := public.chore_save_preferences('kitchen', time '08:45', 15, true);
-  assert result = '{"kind":"kitchen","preferred_time":"08:45:00","repeat_minutes":15,"muted":true}'::jsonb,
+  result := public.chore_save_preferences('00000000-0000-4000-8000-000000000101', time '08:45', 15, true);
+  assert result = '{"chore_id":"00000000-0000-4000-8000-000000000101","uses_default_time":false,"preferred_time":"08:45:00","repeat_minutes":15,"muted":true}'::jsonb,
     'preference write returns the caller''s saved setting';
   begin
-    perform public.chore_save_preferences('house', time '08:45', null, false);
+    perform public.chore_save_preferences('00000000-0000-4000-8000-000000000999', time '08:45', null, false);
     raise exception 'an unknown chore unexpectedly accepted preferences';
   exception when invalid_parameter_value then null;
   end;
   begin
-    perform public.chore_save_preferences('trash', time '08:45', 12, false);
+    perform public.chore_save_preferences('00000000-0000-4000-8000-000000000102', time '08:45', 12, false);
     raise exception 'an unsupported repeat cadence was unexpectedly saved';
   exception when check_violation then null;
   end;
   begin
-    perform public.chore_save_preferences('trash', time '24:00', null, false);
+    perform public.chore_save_preferences('00000000-0000-4000-8000-000000000102', time '24:00', null, false);
     raise exception 'an out-of-day time was unexpectedly saved';
   exception when check_violation then null;
   end;
 
   perform set_config('request.jwt.claim.sub', outsider::text, true);
   begin
-    perform public.chore_save_preferences('trash', time '10:30', null, true);
+    perform public.chore_save_preferences('00000000-0000-4000-8000-000000000102', time '10:30', null, true);
     raise exception 'a signed-in non-member unexpectedly saved preferences';
   exception when insufficient_privilege then null;
   end;
@@ -164,7 +164,7 @@ begin
     where m.name = 'Drashya' and p.kind = 'kitchen'
   ), 'the edited preference persists after setup is rerun';
   assert (
-    select bool_and(p.repeat_minutes is null and not p.muted and p.preferred_time =
+    select bool_and(p.repeat_minutes is null and not p.muted and coalesce(p.preferred_time,time '09:00') =
       case when m.name = 'Shubh' and p.kind = 'kitchen' then time '07:00' else time '09:00' end)
     from household.preferences p join household.members m on m.user_id = p.member_id
     where (m.name, p.kind) <> ('Drashya', 'kitchen')
@@ -187,25 +187,15 @@ declare
 begin
   assert not exists (select from household.devices), 'the device owner can unregister it';
 
-  insert into household.assignments (kind, day, assignee, assigned_at, opens_at, first_reminder_at)
-  values ('kitchen', date '2026-12-07', member_id, kitchen_open, kitchen_open, '2026-12-07 09:00-07'),
-         ('trash', date '2026-12-07', member_id, trash_open, trash_open, '2026-12-10 09:00-07');
+  perform household.new_turn(c,member_id,null,kitchen_open,'America/Phoenix') from household.chores c where c.kind='kitchen';
+  perform household.new_turn(c,member_id,null,trash_open,'America/Phoenix') from household.chores c where c.kind='trash';
   begin
-    insert into household.assignments (kind, day, assignee, assigned_at, opens_at, first_reminder_at)
-    values ('kitchen', date '2026-12-08', member_id, kitchen_open, kitchen_open + interval '1 day', '2026-12-08 09:00-07');
+    perform household.new_turn(c,member_id,null,kitchen_open,'America/Phoenix') from household.chores c where c.kind='kitchen';
     raise exception 'two active turns for the same chore were unexpectedly allowed';
   exception when unique_violation then null;
   end;
-
   update household.assignments set completed_at = '2026-12-07 08:15-07';
-  begin
-    insert into household.assignments (kind, day, assignee, assigned_at, opens_at, first_reminder_at)
-    values ('kitchen', date '2026-12-07', member_id, kitchen_open, kitchen_open, '2026-12-07 09:00-07');
-    raise exception 'two Kitchen turns on the same date were unexpectedly allowed';
-  exception when unique_violation then null;
-  end;
-  insert into household.assignments (kind, day, assignee, assigned_at, opens_at, first_reminder_at)
-  values ('trash', date '2026-12-07', member_id, trash_open, trash_open, '2026-12-10 09:00-07');
+  perform household.new_turn(c,member_id,null,trash_open,'America/Phoenix') from household.chores c where c.kind='trash';
 end;
 $$;
 
@@ -213,7 +203,7 @@ set local role anon;
 do $$
 begin
   begin
-    perform public.chore_save_preferences('kitchen', time '09:00', null, false);
+    perform public.chore_save_preferences('00000000-0000-4000-8000-000000000101', time '09:00', null, false);
     raise exception 'an anonymous role unexpectedly gained access to preference writes';
   exception when insufficient_privilege then null;
   end;

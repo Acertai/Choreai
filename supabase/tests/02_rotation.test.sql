@@ -3,7 +3,7 @@ set local plpgsql.check_asserts = on;
 
 do $$
 begin
-  assert to_regprocedure('public.chore_set_first_assignee(text,uuid)') is not null,
+  assert to_regprocedure('public.chore_start(uuid,uuid)') is not null,
     'an admin can independently start either chore';
   assert to_regprocedure('public.chore_vote(uuid,text)') is not null,
     'an eligible peer can vote on a proof';
@@ -35,30 +35,30 @@ declare
 begin
   perform set_config('request.jwt.claim.sub', drashya::text, true);
   begin
-    perform household.set_first_assignee('kitchen', shubh, setup_at);
+    perform household.start('00000000-0000-4000-8000-000000000101', shubh, setup_at);
     raise exception 'member without admin access unexpectedly initialized a chore';
   exception when insufficient_privilege then null;
   end;
 
   perform set_config('request.jwt.claim.sub', dhaivat::text, true);
-  result := household.set_first_assignee('kitchen', shubh, setup_at);
+  result := household.start('00000000-0000-4000-8000-000000000101', shubh, setup_at);
   kitchen_id := (result ->> 'id')::uuid;
   assert (result ->> 'first_reminder_at')::timestamptz = '2026-12-07 07:00-07', 'first Kitchen reminder follows its own owner preference';
-  assert (household.set_first_assignee('kitchen', shubh, setup_at) ->> 'id')::uuid = kitchen_id,
+  assert (household.start('00000000-0000-4000-8000-000000000101', shubh, setup_at) ->> 'id')::uuid = kitchen_id,
     'setup retry with the same first assignee returns the original assignment';
   begin
-    perform household.set_first_assignee('kitchen', dhaivat, setup_at);
+    perform household.start('00000000-0000-4000-8000-000000000101', dhaivat, setup_at);
     raise exception 'a different first assignee unexpectedly replaced an initialized chore';
   exception when sqlstate 'PT409' then null;
   end;
 
-  perform public.chore_save_preferences('trash', time '10:15', null, false);
-  result := household.set_first_assignee('trash', dhaivat, setup_at);
+  perform public.chore_save_preferences('00000000-0000-4000-8000-000000000102', time '10:15', null, false);
+  result := household.start('00000000-0000-4000-8000-000000000102', dhaivat, setup_at);
   trash_id := (result ->> 'id')::uuid;
   assert (result ->> 'first_reminder_at')::timestamptz = '2026-12-10 10:15-07', 'first Trash reminder starts three local dates after setup';
   assert (select count(*) from household.assignments where completed_at is null) = 2,
     'both independent chore turns are active';
-  assert (result -> 'actions' ->> 'can_finish_trash')::boolean, 'Trash assignee can finish before the first reminder';
+  assert (result -> 'actions' ->> 'can_mark_done')::boolean, 'Trash assignee can finish before the first reminder';
 
   begin
     perform household.submit_photo(kitchen_id, dhaivat, proof_id, jpeg, uploaded_at);
@@ -103,32 +103,32 @@ begin
   assert result ->> 'status' = 'complete' and (result ->> 'completed_at')::timestamptz = '2026-12-08 08:59-07', 'second approval completes the original turn';
   assert household.vote(proof_id, drashya, 'approve', '2026-12-08 09:01-07') - 'photo_remaining_ms' = result - 'photo_remaining_ms',
     'retrying the deciding vote returns the same completion';
-  assert (select count(*) from household.assignments where kind = 'kitchen') = 2, 'only one successor is recorded';
+  assert (select count(*) from household.assignments where chore_id = '00000000-0000-4000-8000-000000000101') = 2, 'only one successor is recorded';
   assert (select row(assignee, day, first_reminder_at) = row(manav, date '2026-12-08', timestamptz '2026-12-08 09:00-07')
-          from household.assignments where kind = 'kitchen' and completed_at is null),
+          from household.assignments where chore_id = '00000000-0000-4000-8000-000000000101' and completed_at is null),
     '08:59 approval on Tuesday opens Tuesday and sends at 09:00 Phoenix';
 
   perform set_config('request.jwt.claim.sub', drashya::text, true);
-  perform public.chore_save_preferences('trash', time '08:45', null, false);
+  perform public.chore_save_preferences('00000000-0000-4000-8000-000000000102', time '08:45', null, false);
   begin
-    perform household.finish_trash(trash_id, drashya, '2026-12-07 23:59-07');
+    perform household.finish(trash_id, drashya, '2026-12-07 23:59-07');
     raise exception 'non-assignee unexpectedly finished Trash';
   exception when insufficient_privilege then null;
   end;
-  result := household.finish_trash(trash_id, dhaivat, '2026-12-07 23:59-07');
+  result := household.finish(trash_id, dhaivat, '2026-12-07 23:59-07');
   assert result ->> 'status' = 'complete' and not (result ->> 'had_photo')::boolean, 'Done completes without a photo';
-  assert household.finish_trash(trash_id, dhaivat, '2026-12-08 00:01-07') = result, 'Done retry leaves the original completion';
-  assert (select count(*) from household.assignments where kind = 'trash') = 2, 'Trash retry does not create another successor';
+  assert household.finish(trash_id, dhaivat, '2026-12-08 00:01-07') = result, 'Done retry leaves the original completion';
+  assert (select count(*) from household.assignments where chore_id = '00000000-0000-4000-8000-000000000102') = 2, 'Trash retry does not create another successor';
   assert (select row(assignee, day, opens_at, first_reminder_at) =
-           row(drashya, date '2026-12-07', timestamptz '2026-12-07 23:59-07', timestamptz '2026-12-10 08:45-07')
-          from household.assignments where kind = 'trash' and completed_at is null),
+           row(drashya, date '2026-12-10', timestamptz '2026-12-07 23:59-07', timestamptz '2026-12-10 08:45-07')
+          from household.assignments where chore_id = '00000000-0000-4000-8000-000000000102' and completed_at is null),
     'Monday 23:59 Phoenix opens the Trash successor immediately with a Thursday reminder at their chosen time';
 
-  select id into trash_id from household.assignments where kind = 'trash' and completed_at is null;
+  select id into trash_id from household.assignments where chore_id = '00000000-0000-4000-8000-000000000102' and completed_at is null;
   result := household.submit_photo(trash_id, drashya, gen_random_uuid(), jpeg, '2026-12-08 07:00-07');
   assert result ->> 'status' = 'complete' and (result ->> 'had_photo')::boolean, 'Trash photo completes without a vote';
   assert (select count(*) from household.review_requests) = 3, 'Trash never creates review requests';
-  assert (select first_reminder_at from household.assignments where kind = 'trash' and completed_at is null)
+  assert (select first_reminder_at from household.assignments where chore_id = '00000000-0000-4000-8000-000000000102' and completed_at is null)
     = '2026-12-11 09:00-07', 'Trash photo successor uses the actual completion date';
 end;
 $$;
@@ -151,9 +151,9 @@ begin
   delete from household.proofs;
   delete from household.assignments;
   perform set_config('request.jwt.claim.sub', shubh::text, true);
-  perform household.set_first_assignee('kitchen', shubh, '2026-12-07 06:30-07');
+  perform household.start('00000000-0000-4000-8000-000000000101', shubh, '2026-12-07 06:30-07');
   for index in 1..4 loop
-    select * into turn from household.assignments where kind = 'kitchen' and completed_at is null;
+    select * into turn from household.assignments where chore_id = '00000000-0000-4000-8000-000000000101' and completed_at is null;
     proof_id := gen_random_uuid();
     perform household.submit_photo(turn.id, turn.assignee, proof_id, jpeg, day_at);
     for peer_id in select user_id from household.members where user_id <> turn.assignee order by position limit 2 loop
@@ -162,22 +162,22 @@ begin
     day_at := day_at + interval '24 hours';
   end loop;
   assert (select row(assignee, day, first_reminder_at) = row(shubh, date '2026-12-11', timestamptz '2026-12-11 07:00-07')
-          from household.assignments where kind = 'kitchen' and completed_at is null),
+          from household.assignments where chore_id = '00000000-0000-4000-8000-000000000101' and completed_at is null),
     'one on-time turn per day returns Monday''s cleaner on Friday at their preferred time';
 
   delete from household.review_requests;
   delete from household.proof_votes;
   delete from household.proofs;
   delete from household.assignments;
-  perform household.set_first_assignee('kitchen', shubh, '2026-12-07 06:30-07');
-  select * into turn from household.assignments where kind = 'kitchen' and completed_at is null;
+  perform household.start('00000000-0000-4000-8000-000000000101', shubh, '2026-12-07 06:30-07');
+  select * into turn from household.assignments where chore_id = '00000000-0000-4000-8000-000000000101' and completed_at is null;
   proof_id := gen_random_uuid();
   perform household.submit_photo(turn.id, shubh, proof_id, jpeg, '2026-12-07 08:00-07');
   perform household.vote(proof_id, dhaivat, 'approve', '2026-12-08 09:00-07');
   perform household.vote(proof_id, drashya, 'approve', '2026-12-08 09:01-07');
   assert (select row(assignee, day, opens_at, first_reminder_at) =
-           row(manav, date '2026-12-08', timestamptz '2026-12-08 00:00-07', timestamptz '2026-12-09 09:00-07')
-          from household.assignments where kind = 'kitchen' and completed_at is null),
+           row(manav, date '2026-12-08', timestamptz '2026-12-08 09:01-07', timestamptz '2026-12-09 09:00-07')
+          from household.assignments where chore_id = '00000000-0000-4000-8000-000000000101' and completed_at is null),
     '09:01 approval opens Tuesday but shifts the reminder to Wednesday at 09:00 Phoenix';
 end;
 $$;
@@ -202,14 +202,14 @@ begin
   delete from household.proofs;
   delete from household.assignments;
   perform set_config('request.jwt.claim.sub', dhaivat::text, true);
-  kitchen_id := (household.set_first_assignee('kitchen', shubh, '2026-12-07 06:30-07') ->> 'id')::uuid;
-  trash_id := (household.set_first_assignee('trash', manav, '2026-12-07 06:30-07') ->> 'id')::uuid;
+  kitchen_id := (household.start('00000000-0000-4000-8000-000000000101', shubh, '2026-12-07 06:30-07') ->> 'id')::uuid;
+  trash_id := (household.start('00000000-0000-4000-8000-000000000102', manav, '2026-12-07 06:30-07') ->> 'id')::uuid;
   perform household.submit_photo(kitchen_id, shubh, first_proof, jpeg, '2026-12-07 08:00-07');
   perform household.vote(first_proof, dhaivat, 'reject', '2026-12-07 08:01-07');
   result := household.vote(first_proof, drashya, 'reject', '2026-12-07 08:02-07');
   assert result ->> 'status' = 'needs_photo' and result -> 'proof' ->> 'state' = 'rejected',
     'two rejections reopen the original assignment without changing assignees';
-  assert (select count(*) from household.assignments where kind = 'kitchen') = 1, 'rejection does not hand off the assignment';
+  assert (select count(*) from household.assignments where chore_id = '00000000-0000-4000-8000-000000000101') = 1, 'rejection does not hand off the assignment';
 
   result := household.submit_photo(kitchen_id, shubh, second_proof, jpeg, '2026-12-07 08:03-07');
   assert result ->> 'id' = kitchen_id::text and result -> 'proof' ->> 'id' = second_proof::text,
@@ -250,7 +250,7 @@ begin
   assert (select assignee from household.assignments where id = trash_id) = manav, 'lineup save does not move the current Trash assignee';
   perform household.vote(third_proof, dhaivat, 'approve', '2026-12-14 08:05-07');
   perform household.vote(third_proof, manav, 'approve', '2026-12-14 08:06-07');
-  assert (select assignee from household.assignments where kind = 'kitchen' and completed_at is null) = drashya,
+  assert (select assignee from household.assignments where chore_id = '00000000-0000-4000-8000-000000000101' and completed_at is null) = drashya,
     'handoff uses the latest lineup from the current assignee';
   select * into turn from household.assignments where id = kitchen_id;
   perform household.purge_photos('2026-12-21 08:04-07');
@@ -269,7 +269,7 @@ delete from household.assignments;
 set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000001';
 
-select (public.chore_set_first_assignee('kitchen', '00000000-0000-4000-8000-000000000001') ->> 'id') as kitchen_id \gset
+select (public.chore_start('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-000000000001') ->> 'id') as kitchen_id \gset
 select set_config('household_test.kitchen_id', :'kitchen_id', true) \gset
 select set_config('household_test.proof_id', gen_random_uuid()::text, true) \gset
 

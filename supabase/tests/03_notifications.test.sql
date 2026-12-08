@@ -44,9 +44,9 @@ declare
 begin
   perform set_config('request.jwt.claim.sub', dhaivat::text, true);
   perform public.chore_register_device('ExpoPushToken[Dhaivat]');
-  perform public.chore_save_preferences('kitchen', time '09:00', null, true);
-  kitchen_id := (household.set_first_assignee('kitchen', shubh, setup_at) ->> 'id')::uuid;
-  trash_id := (household.set_first_assignee('trash', dhaivat, setup_at) ->> 'id')::uuid;
+  perform public.chore_save_preferences('00000000-0000-4000-8000-000000000101', time '09:00', null, true);
+  kitchen_id := (household.start('00000000-0000-4000-8000-000000000101', shubh, setup_at) ->> 'id')::uuid;
+  trash_id := (household.start('00000000-0000-4000-8000-000000000102', dhaivat, setup_at) ->> 'id')::uuid;
   perform set_config('request.jwt.claim.sub', drashya::text, true);
   perform public.chore_register_device('ExpoPushToken[Drashya]');
   perform public.chore_register_device('ExpoPushToken[DrashyaTablet]');
@@ -58,7 +58,7 @@ begin
   assert not exists (select from household.claim_deliveries('2026-12-07 06:59-07')),
     'a job does not send before the first reminder instant';
   select * into strict claimed from household.claim_deliveries('2026-12-07 07:00-07');
-  perform public.chore_save_preferences('kitchen', time '08:00', 15, false);
+  perform public.chore_save_preferences('00000000-0000-4000-8000-000000000101', time '08:00', 15, false);
   assert (public.chore_assignment(kitchen_id) ->> 'first_reminder_at')::timestamptz = '2026-12-07 08:00-07',
     'rescheduling an unsent first reminder updates the assignment shown in the app';
   assert not exists (select from household.prepare_delivery(claimed.id, claimed.claim_token, '2026-12-07 07:01-07')),
@@ -67,13 +67,13 @@ begin
     'the worker obeys the updated unsent reminder instant';
 
   select * into strict claimed from household.claim_deliveries('2026-12-07 08:00-07');
-  perform public.chore_save_preferences('kitchen', time '08:00', 15, true);
+  perform public.chore_save_preferences('00000000-0000-4000-8000-000000000101', time '08:00', 15, true);
   assert not exists (select from household.prepare_delivery(claimed.id, claimed.claim_token, '2026-12-07 08:01-07')),
     'muting a chore after claim suppresses its push';
   assert not exists (select from household.claim_deliveries('2026-12-07 08:01-07')),
     'muted chores cannot be claimed';
 
-  perform public.chore_save_preferences('kitchen', time '08:00', 15, false);
+  perform public.chore_save_preferences('00000000-0000-4000-8000-000000000101', time '08:00', 15, false);
   select * into strict claimed from household.claim_deliveries('2026-12-07 08:02-07');
   select * into strict target from household.prepare_delivery(claimed.id, claimed.claim_token, '2026-12-07 08:02-07');
   assert target.kind = 'reminder' and target.assignment_id = kitchen_id and target.token = 'ExpoPushToken[Shubh]',
@@ -83,7 +83,7 @@ begin
   assert not household.record_delivery(claimed.id, gen_random_uuid(), 'failed', 'kitchen-ticket', 'DeviceNotRegistered'),
     'recording a receipt requires the original claim token';
   perform public.chore_register_device('ExpoPushToken[ShubhTablet]');
-  perform public.chore_save_preferences('kitchen', time '08:05', 15, false);
+  perform public.chore_save_preferences('00000000-0000-4000-8000-000000000101', time '08:05', 15, false);
   assert not exists (select from household.due_delivery_targets('2026-12-07 08:04-07')),
     'a newly registered device follows the current preference even after another device’s first push';
   perform public.chore_unregister_device('ExpoPushToken[ShubhTablet]');
@@ -108,10 +108,10 @@ begin
   perform household.vote(proof_id, dhaivat, 'reject', '2026-12-07 08:40-07');
   perform household.vote(proof_id, drashya, 'reject', '2026-12-07 08:41-07');
   select * into strict claimed from household.claim_deliveries('2026-12-07 09:00-07');
-  perform public.chore_save_preferences('kitchen', time '08:05', 15, true);
+  perform public.chore_save_preferences('00000000-0000-4000-8000-000000000101', time '08:05', 15, true);
   assert not exists (select from household.prepare_delivery(claimed.id, claimed.claim_token, '2026-12-07 09:01-07')),
     'a claimed repeat can be skipped when the assignee mutes the chore';
-  perform public.chore_save_preferences('kitchen', time '08:05', 15, false);
+  perform public.chore_save_preferences('00000000-0000-4000-8000-000000000101', time '08:05', 15, false);
   assert exists (select from household.due_delivery_targets('2026-12-07 09:01-07') where kind = 'reminder'),
     'skipping a repeat leaves its existing cadence due when the chore is unmuted';
   select * into strict claimed from household.claim_deliveries('2026-12-09 08:41-07');
@@ -153,7 +153,7 @@ begin
   perform household.vote(replacement, drashya, 'approve', '2026-12-09 09:01-07');
   assert not exists (select from household.prepare_delivery(claimed.id, claimed.claim_token, '2026-12-09 09:01-07')),
     'an outstanding review claim cannot send after the second approval completes the turn';
-  select id into strict successor_id from household.assignments where kind = 'kitchen' and completed_at is null;
+  select id into strict successor_id from household.assignments where chore_id = '00000000-0000-4000-8000-000000000101' and completed_at is null;
   perform household.submit_photo(successor_id, manav, expiring_proof, '/9j/2Q==', '2026-12-10 00:00-07');
   assert not exists (select from household.due_delivery_targets('2026-12-10 08:59-07') where assignment_id = trash_id),
     'Trash sends no reminder before the third local day’s preferred time';
@@ -187,11 +187,11 @@ begin
   select delivery.id, delivery.claim_token into strict claimed from household.deliveries delivery
   join household.delivery_targets intent on intent.id = delivery.target_id
   where intent.assignment_id = trash_id and intent.proof_id is null;
-  perform household.finish_trash(trash_id, dhaivat, '2026-12-17 00:00-07');
+  perform household.finish(trash_id, dhaivat, '2026-12-17 00:00-07');
   assert not exists (select from household.prepare_delivery(claimed.id, claimed.claim_token, '2026-12-17 00:00-07')),
     'a Trash reminder claimed before completion cannot dispatch after handoff';
 
-  select id into strict trash_id from household.assignments where kind = 'trash' and completed_at is null;
+  select id into strict trash_id from household.assignments where chore_id = '00000000-0000-4000-8000-000000000102' and completed_at is null;
   create temp table due_after_handoff on commit drop as select * from household.claim_deliveries('2026-12-20 09:00-07');
   select due.* into strict claimed from due_after_handoff due where id in (
     select delivery.id from household.deliveries delivery join household.delivery_targets intent
@@ -221,7 +221,7 @@ insert into auth.users (id, email) values
   ('00000000-0000-4000-8000-000000000004', 'manav@example.invalid');
 \ir ../setup/members.sql
 set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000001';
-select (household.set_first_assignee('kitchen', '00000000-0000-4000-8000-000000000003', '2026-12-07 06:30-07') ->> 'id') as kitchen_id \gset
+select (household.start('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-000000000003', '2026-12-07 06:30-07') ->> 'id') as kitchen_id \gset
 select household.submit_photo(:'kitchen_id', '00000000-0000-4000-8000-000000000003',
   '00000000-0000-4000-8000-000000000011', '/9j/2Q==', '2026-12-07 08:05-07') as proof \gset
 insert into household.devices(token, member_id) values

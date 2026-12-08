@@ -47,12 +47,12 @@ begin
   perform public.chore_register_device('ExpoPushToken[Drashya]');
 
   perform set_config('request.jwt.claim.sub', shubh::text, true);
-  kitchen_id := (household.set_first_assignee('kitchen', shubh, now() - interval '1 day') ->> 'id')::uuid;
+  kitchen_id := (household.start('00000000-0000-4000-8000-000000000101', shubh, now() - interval '1 day') ->> 'id')::uuid;
   perform household.submit_photo(kitchen_id, shubh, gen_random_uuid(), '/9j/2Q==', now() - interval '1 second');
   for claimed in select * from public.chore_claim_deliveries() loop
     select * into strict target from public.chore_prepare_delivery(claimed.id, claimed.claim_token);
     deliveries := deliveries + 1;
-    assert target.kind = 'review' and target.assignment_id = kitchen_id;
+    assert target.kind = 'review' and target.assignment_id = kitchen_id and target.chore_title = 'Kitchen cleanup';
     if target.token = token then
       assert target.web_push ->> 'endpoint' = endpoint and target.web_push #>> '{keys,auth}' = auth_secret;
       assert not public.chore_record_delivery(claimed.id, gen_random_uuid(), 'delivered', null, null);

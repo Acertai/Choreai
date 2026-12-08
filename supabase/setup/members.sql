@@ -1,4 +1,4 @@
--- Add the four users in Supabase Authentication first, then replace these email placeholders.
+-- Add the users in Supabase Authentication, then edit this roster and its email placeholders.
 do $$
 declare valid_roster boolean;
 begin
@@ -13,7 +13,8 @@ begin
     select u.id, roster.name, roster.position, roster.is_admin
     from roster join auth.users u on lower(u.email) = lower(roster.email)
   ), validation as (
-    select count(*) = 4 and count(distinct position) = 4 and count(distinct id) = 4 as valid
+    select count(*) = (select count(*) from roster) and count(*) > 0
+      and count(distinct position) = count(*) and count(distinct id) = count(*) as valid
     from matched_users
   ), inserted as (
     insert into household.members (user_id, name, position, is_admin)
@@ -24,13 +25,14 @@ begin
   select valid into valid_roster from validation;
 
   if not valid_roster then
-    raise exception 'Add four distinct users in Authentication and use each email once.';
+    raise exception 'Add every roster member in Authentication and use each account and position once.';
   end if;
 
-  insert into household.preferences (member_id, kind, preferred_time)
-  select m.user_id, c.kind,
-    case when m.name = 'Shubh' and c.kind = 'kitchen' then time '07:00' else time '09:00' end
+  insert into household.preferences (member_id, chore_id, kind, preferred_time)
+  select m.user_id, c.id, c.kind,
+    case when m.name = 'Shubh' and c.kind = 'kitchen' then time '07:00' end
   from household.members m cross join household.chores c
-  on conflict (member_id, kind) do nothing;
+  where c.kind is not null
+  on conflict (member_id, chore_id) do nothing;
 end;
 $$;
