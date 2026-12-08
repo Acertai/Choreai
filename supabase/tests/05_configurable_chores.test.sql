@@ -239,6 +239,42 @@ begin
   assert assigned.day = '2026-12-09' and assigned.first_reminder_at = '2026-12-09 09:00-07';
 end $$;
 
+-- Validate the delay before committing a configuration whose successor cannot be scheduled.
+do $$
+declare
+  member_id uuid := '00000000-0000-4000-8000-000000000001';
+  settings jsonb := '{"title":"Calendar limit","instructions":"","checklist":[],"completion_mode":"done",
+    "approvals_required":null,"timing_anchor":"scheduled_date","delay_days":36500,"opening_mode":"at_handoff",
+    "default_reminder_time":"09:00","rotation_member_ids":null}';
+  chore_id_value uuid;
+  turn household.assignments;
+  rejected_create boolean;
+  rejected_update boolean;
+  invalid_delay integer;
+begin
+  perform set_config('request.jwt.claim.sub', member_id::text, true);
+  chore_id_value := (public.chore_create(settings, member_id)->>'id')::uuid;
+  foreach invalid_delay in array array[2147483647, 36501] loop
+    rejected_create := false;
+    rejected_update := false;
+    begin
+      perform public.chore_create(settings || jsonb_build_object('delay_days', invalid_delay), member_id);
+    exception when invalid_parameter_value then rejected_create := true;
+    end;
+    begin
+      perform public.chore_update(chore_id_value, settings || jsonb_build_object('delay_days', invalid_delay), 0);
+    exception when invalid_parameter_value then rejected_update := true;
+    end;
+    assert rejected_create and rejected_update,
+      format('invalid delay %s: create rejected=%s, update rejected=%s', invalid_delay, rejected_create, rejected_update);
+  end loop;
+  assert (select revision = 0 and delay_days = 36500 from household.chores where id = chore_id_value);
+  select * into strict turn from household.assignments where chore_id = chore_id_value and completed_at is null;
+  perform public.chore_finish(turn.id);
+  assert (select day = turn.day + 36500 from household.assignments where chore_id = chore_id_value and completed_at is null),
+    'the original valid schedule hands off after rejected edits';
+end $$;
+
 do $$
 declare rpc text;
 begin

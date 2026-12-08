@@ -33,7 +33,7 @@ alter table household.chores drop constraint chores_pkey, alter kind drop not nu
   add check (completion_mode in ('done','photo','done_or_photo','photo_with_approval')),
   add check ((completion_mode = 'photo_with_approval') = (approvals_required is not null) and approvals_required > 0),
   add check (timing_anchor in ('scheduled_date','completion_date')),
-  add check (delay_days >= 0),
+  add check (delay_days between 0 and 36500),
   add check (opening_mode in ('at_handoff','on_reminder_day','at_reminder_time'));
 
 alter table household.preferences add column chore_id uuid references household.chores(id),
@@ -217,6 +217,9 @@ begin
   exception when data_exception then
     raise exception 'Invalid chore settings.' using errcode = '22023';
   end;
+  if cfg.delay_days not between 0 and 36500 then
+    raise exception 'Choose a delay between 0 and 36500 calendar days.' using errcode = '22023';
+  end if;
   select count(*) into roster_count from household.members;
   if cfg.completion_mode is null or cfg.completion_mode not in ('done','photo','done_or_photo','photo_with_approval')
     or cfg.timing_anchor is null or cfg.timing_anchor not in ('scheduled_date','completion_date')
