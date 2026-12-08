@@ -81,7 +81,7 @@ export function ScreenHeader({ title, onBack }: { title: string; onBack: () => v
       <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={onBack} style={styles.iconWell}>
         <Icon name="chevron-left" />
       </Pressable>
-      <Text style={styles.screenHeaderTitle}>{title}</Text>
+      <Text accessibilityRole="header" style={styles.screenHeaderTitle}>{title}</Text>
     </View>
   );
 }
