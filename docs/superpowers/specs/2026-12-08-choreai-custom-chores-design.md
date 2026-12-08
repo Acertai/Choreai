@@ -4,7 +4,7 @@ Draft for household review, December 8, 2026.
 
 ## Goal
 
-Shubh and Dhaivat can create and configure chores from the app. The same settings describe Kitchen cleanup, Trash, and new chores. Each roommate controls their own reminders.
+Any roommate with the household admin role can create and configure chores in the app. Chore titles, instructions, checklists, rotation, completion requirements, and reminder defaults are saved as chore settings. Kitchen cleanup and Trash use the same settings as chores created later. Each roommate controls their own reminder preferences for each chore.
 
 ## Rotation
 
@@ -18,7 +18,7 @@ Shared lineup updates take effect at the next handoff for chores using that line
 
 ## Completion and review
 
-An admin can add a checklist for the assignee and reviewers to reference and choose one of four ways to complete the chore.
+An admin can write instructions and add a checklist for the assignee and reviewers to reference. They choose one of four ways to complete the chore.
 
 - The assignee taps **Mark done**.
 - The assignee uploads a photo.
@@ -66,7 +66,7 @@ After launch, apply new schema changes to that same project with versioned migra
 
 ## Checks before calling it done
 
-- An admin can create a chore from the app, preview the order, choose the first assignee, and finish a full rotation. A shared reorder applies on the next handoff. A custom rotation can leave people out and keeps its own order.
-- Non-admins can use their own preferences and assigned chores. The backend restricts admin actions, proof uploads, and review votes to the appropriate household members.
+- A roommate granted the admin role can create a chore entirely from the app, enter its instructions, preview the order, choose the first assignee, and finish a full rotation. The chore detail screen shows the saved instructions and alerts identify the chore by its saved title. A shared reorder applies on the next handoff. A custom rotation can leave people out and keeps its own order.
+- Each roommate can choose their own reminder preferences for the new chore. They can act on their assigned chores. The backend restricts admin actions, proof uploads, and review votes to the appropriate household members.
 - A reviewer outside a custom rotation can approve. A duplicate vote or a retried completion cannot advance the turn twice. If approval becomes impossible, a replacement photo starts a fresh review of the same turn.
 - Verify that early completion, a delayed first reminder, and a muted reminder each behave as specified. Check both Kitchen and Trash examples against the existing history and preferences after migrating.
