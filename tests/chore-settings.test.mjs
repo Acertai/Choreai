@@ -11,6 +11,7 @@ test('an admin can prepare a named chore with an ordered checklist and a custom 
   };
   const settings = configurationFromDraft(draft, members);
   assert.equal(settings.title, 'Porch');
+  assert.equal(settings.default_reminder_time, '07:00');
   assert.equal(settings.instructions, 'Sweep the porch.');
   assert.deepEqual(settings.checklist, ['Steps', 'Rail']);
   assert.deepEqual(settings.rotation_member_ids, ['c', 'a']);
@@ -18,7 +19,7 @@ test('an admin can prepare a named chore with an ordered checklist and a custom 
   assert.deepEqual(configurationFromDraft(initialChoreDraft(settings), members), settings);
 });
 
-test('chore form validates the allowable calendar delay, approval count, time and custom order', () => {
+test('chore form validates the allowable calendar delay, approval count and custom order', () => {
   const draft = { ...initialChoreDraft(), title: 'Porch', delay_days: '36500' };
   assert.equal(configurationFromDraft(draft, members).delay_days, 36500);
   assert.equal(configurationFromDraft({ ...draft, delay_days: '0' }, members).delay_days, 0);
@@ -31,5 +32,6 @@ test('chore form validates the allowable calendar delay, approval count, time an
   for (const rotation_member_ids of [[], ['a', 'a'], ['unknown']]) {
     assert.throws(() => configurationFromDraft({ ...draft, rotation_member_ids }, members), /rotation/i);
   }
-  assert.throws(() => configurationFromDraft({ ...draft, default_reminder_time: '25:00' }, members), /time/i);
+  const legacyChore = { ...configurationFromDraft(draft, members), default_reminder_time: '09:00' };
+  assert.equal(configurationFromDraft(initialChoreDraft(legacyChore), members).default_reminder_time, '07:00');
 });

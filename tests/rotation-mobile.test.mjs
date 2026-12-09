@@ -31,21 +31,16 @@ test('a vote and the visible image belong to the currently eligible submission, 
   assert.equal(currentPhoto(replacement, photo), null);
 });
 
-test('Today surfaces an outstanding peer review and counts only actual Phoenix completions', () => {
+test('Today surfaces an outstanding peer review', () => {
   const pendingKitchen = {
     id: 'kitchen', timing_anchor: 'scheduled_date', day: '2026-12-06', status: 'awaiting_approval',
     assignee_id: 'cook', completed_at: null, proof: { id: 'proof' }, actions: { can_vote: true },
   };
-  const completedTrash = {
-    id: 'trash', timing_anchor: 'completion_date', day: '2026-12-02', status: 'complete',
-    assignee_id: 'other', completed_at: '2026-12-08T06:59:59Z',
-  };
   const overview = {
     today, time_zone: 'America/Phoenix', member: { id: 'reviewer' },
-    assignments: [pendingKitchen], today_completions: [completedTrash], today_completed_count: 1,
+    assignments: [pendingKitchen],
   };
   assert.deepEqual(todayActivity(overview).pendingReviews.map(({ id }) => id), ['kitchen']);
-  assert.equal(todayActivity(overview).completedCount, 1);
   assert.deepEqual(todayActivity({
     ...overview, assignments: [{ ...pendingKitchen, actions: { can_vote: false } }],
   }).pendingReviews, []);

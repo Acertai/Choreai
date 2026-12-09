@@ -101,7 +101,7 @@ async function disconnect(memberId: string, signal?: AbortSignal) {
   await AsyncStorage.removeItem(pendingKey);
 }
 
-export async function disableReminders(memberId: string, signal: AbortSignal) {
+export async function disableReminders(memberId: string, signal?: AbortSignal) {
   const current = await savedDevice();
   if (current?.memberId === memberId) {
     await AsyncStorage.setItem(pendingDisconnectKey(memberId), current.token);

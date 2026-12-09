@@ -14,8 +14,6 @@ export type ChoreConfiguration = ChoreRules & { rotation_member_ids: string[] | 
 export type Chore = ChoreConfiguration & { id: string; revision: number; initialized: boolean };
 export type Vote = 'approve' | 'reject';
 
-export const reminderIntervals = [5, 15, 30, 60, 120, 240] as const;
-
 export type ReminderPreference = {
   chore_id: string;
   uses_default_time: boolean;
@@ -94,15 +92,33 @@ export function overviewWithReminder(overview: Overview, saved: ReminderPreferen
 }
 
 export function todayActivity(overview: Overview) {
-  const assignments = new Map(overview.assignments.map((assignment) => [assignment.id, assignment]));
-  for (const assignment of overview.today_completions) {
-    if (!assignments.has(assignment.id)) assignments.set(assignment.id, assignment);
+  const todo: Assignment[] = [];
+  const upcoming: Assignment[] = [];
+  const pendingReviews: Assignment[] = [];
+  for (const assignment of overview.assignments) {
+    if (assignment.completed_at || assignment.status === 'complete') continue;
+    if (reviewProofId(assignment)) pendingReviews.push(assignment);
+    else if (assignment.status === 'scheduled') upcoming.push(assignment);
+    else todo.push(assignment);
   }
-  return {
-    assignments: [...assignments.values()],
-    completedCount: overview.today_completed_count,
-    pendingReviews: overview.assignments.filter((assignment) => reviewProofId(assignment)),
-  };
+  return { todo, upcoming, pendingReviews };
+}
+
+export function groupHistory(items: Assignment[], today: string, timeZone: string) {
+  const dateOptions = { year: 'numeric', month: 'numeric', day: 'numeric' } as const;
+  const formatDate = new Intl.DateTimeFormat('en-US', { ...dateOptions, timeZone });
+  const todayLabel = calendarDate(today, dateOptions);
+  const todayItems: Assignment[] = [];
+  const earlierItems: Assignment[] = [];
+  for (const assignment of items) {
+    if (!assignment.completed_at) continue;
+    const completedDate = formatDate.format(new Date(assignment.completed_at));
+    (completedDate === todayLabel ? todayItems : earlierItems).push(assignment);
+  }
+  return [
+    { title: 'Today', items: todayItems },
+    { title: 'Earlier', items: earlierItems },
+  ].filter((group) => group.items.length > 0);
 }
 
 export function mergeHistory(current: Assignment[], page: Assignment[]) {
@@ -114,6 +130,52 @@ export function calendarDate(day: string, options: Intl.DateTimeFormatOptions) {
   return new Intl.DateTimeFormat('en-US', { ...options, timeZone: 'UTC' }).format(new Date(day + 'T12:00:00Z'));
 }
 
+export function householdDay(time: string, timeZone: string) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    year: 'numeric', month: '2-digit', day: '2-digit', timeZone,
+  }).formatToParts(new Date(time));
+  const date = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  return `${date.year}-${date.month}-${date.day}`;
+}
+
+export function calendarWeek(today: string) {
+  const date = new Date(today);
+  const daysSinceMonday = (date.getUTCDay() + 6) % 7;
+  date.setUTCDate(date.getUTCDate() - daysSinceMonday);
+  return Array.from({ length: 7 }, () => {
+    const day = date.toISOString().slice(0, 10);
+    date.setUTCDate(date.getUTCDate() + 1);
+    return day;
+  });
+}
+
+function assignmentDay(assignment: Assignment, timeZone: string) {
+  return assignment.status === 'scheduled' ? householdDay(assignment.opens_at, timeZone) : assignment.day;
+}
+
+export function groupAssignmentsByDay(assignments: Assignment[], timeZone: string) {
+  const groups = new Map<string, Assignment[]>();
+  for (const assignment of assignments) {
+    const day = assignmentDay(assignment, timeZone);
+    const group = groups.get(day);
+    if (group) group.push(assignment);
+    else groups.set(day, [assignment]);
+  }
+  return groups;
+}
+
+export function relativeDayLabel(day: string, today: string, options: Intl.DateTimeFormatOptions) {
+  const daysFromToday = (Date.parse(day) - Date.parse(today)) / 86_400_000;
+  if (daysFromToday === 0) return 'Today';
+  if (daysFromToday === 1) return 'Tomorrow';
+  if (daysFromToday === -1) return 'Yesterday';
+  return calendarDate(day, options);
+}
+
+export function choreDate(assignment: Assignment, today: string, timeZone: string, options: Intl.DateTimeFormatOptions) {
+  return relativeDayLabel(assignmentDay(assignment, timeZone), today, options);
+}
+
 export function householdTime(time: string, zone: string, withDay = false) {
   return new Intl.DateTimeFormat('en-US', {
     ...(withDay ? { weekday: 'short', month: 'short', day: 'numeric' } : {}),
@@ -121,13 +183,6 @@ export function householdTime(time: string, zone: string, withDay = false) {
     minute: '2-digit',
     timeZone: zone,
   }).format(new Date(time));
-}
-
-export function reminderIntervalLabel(minutes: number | null) {
-  if (minutes === null) return 'No repeats';
-  if (minutes < 60) return `${minutes} minutes`;
-  const hours = minutes / 60;
-  return `${hours} ${hours === 1 ? 'hour' : 'hours'}`;
 }
 
 export function statusOf(assignment: Assignment, today: string) {

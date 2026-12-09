@@ -2,8 +2,8 @@ import type { Session } from '@supabase/supabase-js';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Alert, AppState, BackHandler, Image, KeyboardAvoidingView, Linking,
-  Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View,
+  AccessibilityInfo, ActivityIndicator, Alert, Animated, AppState, BackHandler, Image, KeyboardAvoidingView, Linking,
+  Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Switch, Text, useWindowDimensions, View,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
@@ -15,13 +15,14 @@ import { ReminderSettings } from './src/ReminderSettings';
 import { RotationSettings } from './src/RotationSettings';
 import { signOutOfDevice } from './src/device-sign-out';
 import {
-  calendarDate, householdTime, mergeHistory, messageOf, overviewWithReminder, statusOf, todayActivity,
+  calendarDate, calendarWeek, choreDate, groupAssignmentsByDay, groupHistory, householdTime, mergeHistory,
+  messageOf, overviewWithReminder, relativeDayLabel, statusOf, todayActivity,
   type Assignment, type Chore, type HistoryCursor, type Overview, type ReminderPreference,
 } from './src/models';
 import {
   disableReminders, enableReminders, remindersEnabled, syncReminderToken, watchReminderTaps,
 } from './src/native-notifications';
-import { Button, Card, Empty, Field, Icon, Notice, colors, styles, type IconName } from './src/ui';
+import { Button, Card, Disclosure, Field, Icon, Notice, colors, styles, type IconName } from './src/ui';
 
 type Tab = 'Today' | 'History' | 'Settings';
 
@@ -100,69 +101,125 @@ function SignIn({ mode, switchMode }: { mode: BackendMode; switchMode: (mode: Ba
   );
 }
 
-function AssignmentRow({ assignment, overview, open }: { assignment: Assignment; overview: Overview; open: () => void }) {
+function AssignmentRow({ assignment, overview, open, showDate = true }: {
+  assignment: Assignment; overview: Overview; open: () => void; showDate?: boolean;
+}) {
   const status = statusOf(assignment, overview.today);
-  const date = calendarDate(assignment.day, { month: 'short', day: 'numeric' });
-  const context = assignment.completed_at ? householdTime(assignment.completed_at, overview.time_zone, true) : date;
+  const context = assignment.completed_at ? householdTime(assignment.completed_at, overview.time_zone, true)
+    : choreDate(assignment, overview.today, overview.time_zone, { month: 'short', day: 'numeric' });
+
+  const attention = status === 'Overdue' || status === 'New photo needed';
+  const showStatus = attention || status === 'Awaiting approval';
 
   return (
-    <Pressable accessibilityRole="button" onPress={open} style={({ pressed }) => [local.assignment, pressed && local.pressed]}>
-      <View style={[styles.iconWell, status === 'Overdue' && local.overdueWell]}>
-        <Icon name={status === 'Done' ? 'check' : status === 'Overdue' ? 'clock' : 'clipboard'}
-          color={status === 'Overdue' ? colors.clay : colors.green} size={19} />
-      </View>
+    <Pressable testID="chore-row" accessibilityRole="button" onPress={open} style={({ pressed }) => [local.assignment, !showDate && local.agendaAssignment, pressed && local.pressed]}>
       <View style={styles.grow}>
         <Text style={styles.cardTitle}>{assignment.title}</Text>
-        <Text style={styles.small}>{assignment.assignee_id === overview.member.id ? 'You' : assignment.assignee_name} · {context}</Text>
+        <Text style={styles.small}>{assignment.assignee_id === overview.member.id ? 'You' : assignment.assignee_name}</Text>
       </View>
-      <View style={[local.pill, status === 'Overdue' && local.overdueWell]}>
-        <Text style={[local.pillText, status === 'Overdue' && local.overdueText]}>{status}</Text>
+      <View style={local.assignmentMeta}>
+        {showDate && <Text style={styles.small}>{context}</Text>}
+        {showStatus && (
+          <View style={[local.statusBadge, attention ? local.attentionBadge : local.reviewBadge]}>
+            <Text style={[local.statusText, attention ? local.attentionText : local.reviewText]}>{status}</Text>
+          </View>
+        )}
       </View>
-      <Icon name="chevron-right" size={17} />
+      <Icon name="chevron-right" size={16} />
     </Pressable>
   );
 }
 
-function Today({ overview, open }: { overview: Overview; open: (id: string) => void }) {
-  const { assignments, completedCount, pendingReviews } = todayActivity(overview);
-  const mine = assignments.filter((chore) => chore.assignee_id === overview.member.id && !chore.completed_at);
-  const myOpenCount = mine.filter(({ actions }) => actions.can_submit_photo || actions.can_mark_done).length;
-  const household = assignments.filter((chore) =>
-    (chore.assignee_id !== overview.member.id || !!chore.completed_at) && !pendingReviews.includes(chore),
+function AssignmentList({ title, items, empty, overview, open }: {
+  title: string; items: Assignment[]; empty?: string; overview: Overview; open: (id: string) => void;
+}) {
+  return (
+    <View style={local.listSection}>
+      <Text accessibilityRole="header" style={styles.sectionTitle}>{title}</Text>
+      {items.length ? (
+        <View style={local.listSurface}>
+          {items.map((assignment, index) => (
+            <View key={assignment.id} style={index > 0 && local.listDivider}>
+              <AssignmentRow assignment={assignment} overview={overview} open={() => open(assignment.id)} />
+            </View>
+          ))}
+        </View>
+      ) : <Text style={styles.small}>{empty}</Text>}
+    </View>
   );
+}
+
+function Today({ overview, open, refresh, refreshing }: {
+  overview: Overview; open: (id: string) => void; refresh: () => void; refreshing: boolean;
+}) {
+  const { todo, upcoming, pendingReviews } = todayActivity(overview);
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const week = calendarWeek(overview.today);
+  const selectedDay = selectedDate && week.includes(selectedDate) ? selectedDate : overview.today;
+  const onToday = selectedDay === overview.today;
+  const openByDay = groupAssignmentsByDay([...todo, ...upcoming], overview.time_zone);
+  const upcomingByDay = groupAssignmentsByDay(upcoming, overview.time_zone);
+  const upcomingDays = [...upcomingByDay.keys()].sort();
 
   return (
     <>
-      <Brand />
-      <View style={local.heading}>
-        <Text style={styles.paragraph}>{calendarDate(overview.today, { weekday: 'long', month: 'long', day: 'numeric' })}</Text>
-        <Text accessibilityRole="header" style={styles.display}>Today</Text>
+      <View style={local.todayHeader}>
+        <View style={styles.row}>
+          <View style={styles.grow}>
+            <Text accessibilityRole="header" style={local.todayTitle}>Today</Text>
+            <Text style={local.todayDate}>
+              {calendarDate(overview.today, { weekday: 'long', month: 'long', day: 'numeric' })}
+            </Text>
+          </View>
+          <Pressable testID="refresh-control" style={[local.refresh, Platform.OS !== 'web' && local.controlSurface]} accessibilityRole="button"
+            accessibilityLabel="Refresh chores" accessibilityState={{ busy: refreshing, disabled: refreshing }}
+            disabled={refreshing} onPress={refresh}>
+            {refreshing ? <ActivityIndicator color={colors.accent} /> : <Icon name="refresh-cw" size={18} color={colors.textPrimary} />}
+          </Pressable>
+        </View>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} testID="day-strip" style={[local.weekFrame, Platform.OS !== 'web' && local.controlSurface]}
+          contentContainerStyle={local.week} accessibilityLabel="Week starting Monday">
+          {week.map(day => {
+            const selected = day === selectedDay;
+            const hasChore = openByDay.has(day);
+            return (
+              <Pressable key={day} testID="calendar-day" accessibilityRole="button" aria-pressed={selected}
+                accessibilityLabel={calendarDate(day, { weekday: 'long', month: 'long', day: 'numeric' })}
+                onPress={() => setSelectedDate(day === overview.today ? null : day)} style={[local.dayCell, selected && local.selectedDay]}>
+                <Text style={[local.dayName, selected && local.selectedDayText]}>
+                  {calendarDate(day, { weekday: 'short' })}
+                </Text>
+                <Text style={[local.dayNumber, selected && local.selectedDayText]}>{Number(day.slice(-2))}</Text>
+                <View style={[local.dayMark, hasChore && (selected ? local.selectedDayMark : local.filledDayMark)]} />
+              </Pressable>
+            );
+          })}
+        </ScrollView>
       </View>
-      <View style={local.hero}>
-        <View style={local.heroIcon}><Icon name="clipboard" size={23} color={colors.gold} /></View>
-        <Text style={local.heroTitle}>{myOpenCount ? `You have ${myOpenCount} open ${myOpenCount === 1 ? 'chore' : 'chores'}` : pendingReviews.length ? (pendingReviews.length === 1 ? `Review ${pendingReviews[0].title}` : `${pendingReviews.length} photos need review`) : 'You’re all caught up'}</Text>
-        <Text style={local.heroSubtitle}>{`${completedCount} completed by the household today`}</Text>
-      </View>
-      {pendingReviews.length > 0 && (
-        <View style={styles.stack}>
-          <Text accessibilityRole="header" style={styles.sectionTitle}>Review requests</Text>
-          {pendingReviews.map((assignment) => <AssignmentRow key={assignment.id} assignment={assignment} overview={overview} open={() => open(assignment.id)} />)}
+      {onToday && pendingReviews.length > 0 && <AssignmentList title="Review requests" items={pendingReviews} overview={overview} open={open} />}
+      <AssignmentList title={onToday ? 'To do' : calendarDate(selectedDay, { weekday: 'long', month: 'short', day: 'numeric' })}
+        items={onToday ? todo : openByDay.get(selectedDay) ?? []} empty={onToday ? "No open chores." : "No chores on this day."} overview={overview} open={open} />
+      {onToday && (
+        <View style={local.agendaSection}>
+          <Text accessibilityRole="header" style={styles.sectionTitle}>Upcoming</Text>
+          {upcomingDays.length ? upcomingDays.map(day => (
+            <View key={day} style={local.agendaGroup}>
+              <View testID="schedule-tile" style={local.dateMarker}>
+                <Text style={local.dateMarkerDay}>{Number(day.slice(-2))}</Text>
+                <Text style={local.dateMarkerMonth}>{calendarDate(day, { month: 'short' })}</Text>
+              </View>
+              <View style={local.agendaGroupBody}>
+                <Text style={local.agendaDayTitle}>{relativeDayLabel(day, overview.today, { weekday: 'long' })}</Text>
+                {upcomingByDay.get(day)?.map((item, index) => (
+                  <View key={item.id} style={index > 0 && local.listDivider}>
+                    <AssignmentRow assignment={item} overview={overview} showDate={false} open={() => open(item.id)} />
+                  </View>
+                ))}
+              </View>
+            </View>
+          )) : <Text style={styles.small}>No upcoming chores.</Text>}
         </View>
       )}
-      {mine.length > 0 && (
-        <View style={styles.stack}>
-          <Text accessibilityRole="header" style={styles.sectionTitle}>Your chores</Text>
-          {mine.map((assignment) => <AssignmentRow key={assignment.id} assignment={assignment} overview={overview} open={() => open(assignment.id)} />)}
-        </View>
-      )}
-      <View style={styles.stack}>
-        <Text accessibilityRole="header" style={styles.sectionTitle}>Household</Text>
-        {household.length ? household.map((assignment) => (
-          <AssignmentRow key={assignment.id} assignment={assignment} overview={overview} open={() => open(assignment.id)} />
-        )) : (
-          <Empty icon="users" title="No other chores to show" body="Assignments and completions for your household will appear here." />
-        )}
-      </View>
     </>
   );
 }
@@ -193,16 +250,23 @@ function Settings({
     return () => { active = false; subscription.remove(); };
   }, [overview.member.id]);
 
-  async function enable() {
+  async function toggleReminders(next: boolean) {
+    if (busy || next === enabled) return;
     setBusy('reminders');
     setError('');
     setDenied(false);
     try {
-      const connected = await enableReminders(overview.member.id);
-      setEnabled(connected);
-      setDenied(!connected);
+      if (next) {
+        const connected = await enableReminders(overview.member.id);
+        setEnabled(connected);
+        setDenied(!connected);
+      } else {
+        await disableReminders(overview.member.id);
+        setEnabled(false);
+      }
     } catch (failure) {
       setError(messageOf(failure));
+      await remindersEnabled(overview.member.id).then(setEnabled).catch(() => {});
     } finally {
       setBusy(null);
     }
@@ -227,57 +291,73 @@ function Settings({
 
   return (
     <>
-      <Brand />
-      <Text accessibilityRole="header" style={styles.display}>Settings</Text>
-      <Card>
-        <View style={styles.row}>
-          <View style={styles.iconWell}><Icon name="user" /></View>
-          <View style={styles.grow}>
-            <Text style={styles.cardTitle}>{overview.member.name}</Text>
-            <Text style={styles.small}>{overview.member.is_admin ? 'Household admin' : 'Household member'}</Text>
+      <View>
+        <Text accessibilityRole="header" style={styles.display}>Settings</Text>
+        <Text style={styles.small}>{overview.member.name}, {overview.member.is_admin ? 'household admin' : 'household member'}</Text>
+      </View>
+      <Card compact>
+        <Disclosure title="Reminders" compact>
+          <View style={[styles.row, local.deviceRow]}>
+            <Text style={[styles.label, styles.grow]}>Device notifications</Text>
+            <Switch accessibilityLabel="Device notifications" value={enabled === true}
+              disabled={busy !== null || (enabled === null && !error)} onValueChange={toggleReminders} />
           </View>
-        </View>
+          {Platform.OS === 'web' && denied &&
+            <Notice message="Allow notifications in your browser or phone settings." />}
+          {Platform.OS !== 'web' && (enabled || denied) && <Button title="Open phone settings" onPress={() => {
+            Linking.openSettings().catch((failure) => setError(messageOf(failure)));
+          }} secondary />}
+          <Text style={styles.small}>Muting chore reminders keeps photo review alerts on.</Text>
+          <View>
+            {overview.chores.map((chore) => {
+              const preference = overview.preferences.find(({ chore_id }) => chore_id === chore.id);
+              return preference ? (
+                <View key={chore.id} style={local.settingsRow}>
+                  <ReminderSettings title={chore.title}
+                    preference={preference} onSaved={onReminderSaved} />
+                </View>
+              ) : null;
+            })}
+          </View>
+        </Disclosure>
       </Card>
-      <Card>
-        <Text accessibilityRole="header" style={styles.sectionTitle}>Household chores</Text>
-        {overview.member.is_admin && <Button title="New chore" icon="plus" onPress={() => setEditor({})} />}
-        {overview.chores.map(chore => {
-          const current = overview.assignments.find(turn => turn.chore_id === chore.id && !turn.completed_at);
-          return <View key={chore.id} style={styles.stack}>
-            <View>
-              <Text style={styles.cardTitle}>{chore.title}</Text>
-              <Text style={styles.small}>{current ? `Assigned to ${current.assignee_name}` :
-                chore.initialized ? 'Rotation started' : 'First assignee needed'}</Text>
-            </View>
-            {overview.member.is_admin && <>
-              <Button title={`Edit ${chore.title}`} secondary onPress={() => setEditor({ chore })} />
-              {!chore.initialized && <Button title={`Start ${chore.title}`} onPress={() => setEditor({ chore, startOnly: true })} />}
-            </>}
-          </View>;
-        })}
+      <Card compact>
+        <Disclosure title="Household chores" compact>
+          {overview.member.is_admin && (
+            <Pressable accessibilityRole="button" onPress={() => setEditor({})}
+              style={[local.textAction, local.newChoreAction]}>
+              <Text style={local.actionLabel}>New chore</Text>
+            </Pressable>
+          )}
+          <View>
+            {overview.chores.map(chore => {
+              const current = overview.assignments.find(turn => turn.chore_id === chore.id && !turn.completed_at);
+              return (
+                <View key={chore.id} style={local.settingsRow}>
+                  <View style={[styles.row, local.choreSettingsRow]}>
+                    <View style={styles.grow}>
+                      <Text style={styles.cardTitle}>{chore.title}</Text>
+                      {current ? <Text style={styles.small}>Assigned to {current.assignee_name}</Text>
+                        : !chore.initialized ? <Text style={styles.small}>First assignee needed</Text> : null}
+                    </View>
+                    {overview.member.is_admin && (
+                      <Pressable accessibilityRole="button" accessibilityLabel={`Edit ${chore.title}`}
+                        onPress={() => setEditor({ chore })} style={local.textAction}>
+                        <Text style={local.actionLabel}>Edit</Text>
+                      </Pressable>
+                    )}
+                  </View>
+                  {overview.member.is_admin && !chore.initialized && (
+                    <Button title={`Start ${chore.title}`} onPress={() => setEditor({ chore, startOnly: true })} />
+                  )}
+                </View>
+              );
+            })}
+          </View>
+        </Disclosure>
       </Card>
-      <Card>
-        <Text accessibilityRole="header" style={styles.sectionTitle}>Reminders</Text>
-        <Text style={styles.paragraph}>Reminder times use {overview.time_zone}. Photo review alerts use this phone’s notification permission. Muting a chore leaves review alerts on. Review requests also appear on Today.</Text>
-        {enabled ? <Notice message="Reminders are enabled on this phone." /> : (
-          <Button title="Enable reminders" icon="bell" onPress={enable}
-            disabled={busy === 'signout' || enabled === null && !error} busy={busy === 'reminders'} />
-        )}
-        {Platform.OS === 'web' && denied &&
-          <Notice message="Allow notifications in this browser or in your phone’s notification settings." />}
-        {Platform.OS !== 'web' && (enabled || denied) && <Button title="Open phone settings" icon="settings" onPress={() => {
-          Linking.openSettings().catch((failure) => setError(messageOf(failure)));
-        }} secondary />}
-      </Card>
-      {overview.chores.map((chore) => {
-        const preference = overview.preferences.find(({ chore_id }) => chore_id === chore.id);
-        return preference ? <ReminderSettings key={chore.id} title={chore.title} defaultTime={chore.default_reminder_time} preference={preference} onSaved={onReminderSaved} /> : null;
-      })}
       <RotationSettings overview={overview} refresh={refresh} />
-      <Card>
-        <Text accessibilityRole="header" style={styles.sectionTitle}>Photo retention</Text>
-        <Text style={styles.paragraph}>Photo access ends seven days after upload. Completion history and votes stay available.</Text>
-      </Card>
+      <Text style={styles.small}>Photos are available for seven days after upload.</Text>
       <PrivacyLink />
       {error ? <Notice message={error} error /> : null}
       <Button title="Sign out" icon="log-out" onPress={leave} secondary busy={busy === 'signout'} disabled={busy === 'reminders'} />
@@ -317,13 +397,12 @@ function History({ overview, open }: { overview: Overview; open: (id: string) =>
 
   return (
     <>
-      <Brand />
       <Text accessibilityRole="header" style={styles.display}>History</Text>
-      {items.map((assignment) => (
-        <AssignmentRow key={assignment.id} assignment={assignment} overview={overview} open={() => open(assignment.id)} />
+      {groupHistory(items, overview.today, overview.time_zone).map((group) => (
+        <AssignmentList key={group.title} title={group.title} items={group.items} overview={overview} open={open} />
       ))}
-      {!loaded && !error ? <ActivityIndicator color={colors.green} accessibilityLabel="Loading history" /> : null}
-      {loaded && items.length === 0 ? <Empty icon="check-circle" title="No completed chores yet" body="Completed chore turns appear here." /> : null}
+      {!loaded && !error ? <ActivityIndicator color={colors.accent} accessibilityLabel="Loading history" /> : null}
+      {loaded && items.length === 0 ? <Text style={styles.small}>No completed chores yet.</Text> : null}
       {error ? <Notice message={error} error /> : null}
       {error && !loaded ? <Button title="Try again" onPress={() => load(null)} /> : null}
       {cursor ? <Button title="Load earlier chores" onPress={() => load(cursor)} busy={busy} disabled={busy} /> : null}
@@ -417,48 +496,84 @@ function Household({ userId }: { userId: string }) {
             <Button title="Try again" onPress={refresh} />
             <Button title="Sign out" secondary onPress={() => leaveHousehold().catch((failure) => setError(messageOf(failure)))} />
           </>
-        ) : <ActivityIndicator color={colors.green} accessibilityLabel="Loading household" />}
+        ) : <ActivityIndicator color={colors.accent} accessibilityLabel="Loading household" />}
       </View>
     );
   }
 
+  function openTab(next: Tab) {
+    setTab(next);
+    if (next === 'Today') void refresh();
+  }
+
   return (
-    <>
+    <View style={styles.grow}>
       <ScrollView
         key={assignmentId ?? tab}
+        testID="chore-page"
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={styles.content}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.green} />}
+        contentContainerStyle={[styles.content, !assignmentId && local.dockScrollSpace, !assignmentId && tab === 'Settings' && local.settingsContent]}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} />}
       >
         {!assignmentId && error ? <Notice message={error} error /> : null}
         {assignmentId ? (
           <ChoreDetail assignmentId={assignmentId} today={overview.today} timeZone={overview.time_zone}
             memberId={overview.member.id} refreshVersion={detailVersion} onClose={close} refresh={refresh} />
         ) : tab === 'Today' ? (
-          <>
-            <Today overview={overview} open={open} />
-            {Platform.OS === 'web' && <Button title="Refresh" onPress={refresh} busy={refreshing} secondary />}
-          </>
+          <Today overview={overview} open={open} refresh={refresh} refreshing={refreshing} />
         )
           : tab === 'History' ? <History key={detailVersion} overview={overview} open={open} />
           : <Settings overview={overview} refresh={refresh} onReminderSaved={applyReminder} onSignOut={leaveHousehold} />}
       </ScrollView>
       {!assignmentId && (
-        <View style={local.tabs}>
-          {tabs.map(({ label, icon }) => (
-            <Pressable key={label} accessibilityRole="tab" accessibilityState={{ selected: tab === label }}
-              onPress={() => {
-                setTab(label);
-                if (label === 'Today') void refresh();
-              }} style={[local.tab, tab === label && local.selectedTab]}>
-              <Icon name={icon} size={21} color={tab === label ? colors.green : colors.muted} />
-              <Text style={[local.tabLabel, tab === label && local.selectedLabel]}>{label}</Text>
-            </Pressable>
-          ))}
+        <View style={local.dockPosition} pointerEvents="box-none">
+          <View testID="chore-dock" style={[local.tabs, Platform.OS !== 'web' && local.nativeDock]} role="tablist">
+            {Platform.OS === 'web'
+              ? <View testID={`dock-selection-${tab.toLowerCase()}`} style={local.dockSelection} pointerEvents="none" />
+              : <NativeTabIndicator tab={tab} />}
+            {tabs.map(({ label, icon }) => (
+              <Pressable key={label} testID="dock-tab" accessibilityRole="tab" aria-selected={tab === label}
+                onPress={() => openTab(label)} style={local.tab}>
+                <Icon name={icon} size={20} color={tab === label ? colors.onAccent : colors.dockText} />
+                <Text style={[local.tabLabel, tab === label && local.selectedLabel]}>{label}</Text>
+              </Pressable>
+            ))}
+          </View>
         </View>
       )}
-    </>
+    </View>
   );
+}
+
+function NativeTabIndicator({ tab }: { tab: Tab }) {
+  const index = tabs.findIndex(({ label }) => label === tab);
+  const { width } = useWindowDimensions();
+  const tabWidth = (Math.min(Math.min(width, 430) * .88, 370) - 8) / tabs.length;
+  const [position] = useState(() => new Animated.Value(index));
+  const [reduceMotion, setReduceMotion] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    void AccessibilityInfo.isReduceMotionEnabled().then(value => {
+      if (active) setReduceMotion(value);
+    }).catch(() => {});
+    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', setReduceMotion);
+    return () => { active = false; subscription.remove(); };
+  }, []);
+
+  useEffect(() => {
+    if (reduceMotion) {
+      position.setValue(index);
+      return;
+    }
+    const animation = Animated.timing(position, { toValue: index, duration: 260, useNativeDriver: true, isInteraction: false });
+    animation.start();
+    return () => animation.stop();
+  }, [index, position, reduceMotion]);
+
+  return <Animated.View pointerEvents="none" style={[local.dockSelection, {
+    width: tabWidth, transform: [{ translateX: Animated.multiply(position, tabWidth) }],
+  }]} />;
 }
 
 function ModeApp({ mode, switchMode }: { mode: BackendMode; switchMode: (mode: BackendMode) => Promise<void> }) {
@@ -485,7 +600,7 @@ function ModeApp({ mode, switchMode }: { mode: BackendMode; switchMode: (mode: B
     };
   }, []);
 
-  if (restoring) return <View style={styles.center}><ActivityIndicator color={colors.green} accessibilityLabel="Signing in" /></View>;
+  if (restoring) return <View style={styles.center}><ActivityIndicator color={colors.accent} accessibilityLabel="Signing in" /></View>;
   return session ? <Household key={session.user.id} userId={session.user.id} /> : <SignIn mode={mode} switchMode={switchMode} />;
 }
 
@@ -509,45 +624,82 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
-      <SafeAreaView style={styles.screen}>
-        <StatusBar style="dark" />
-        <KeyboardAvoidingView style={styles.grow} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          {mode ? <ModeApp key={mode} mode={mode} switchMode={switchMode} /> : (
-            <View style={styles.center}>
-              {startError ? (
-                <>
-                  <Notice error message={startError} />
-                  <Button title="Try again" onPress={restore} />
-                </>
-              ) : <ActivityIndicator color={colors.green} accessibilityLabel="Loading" />}
-            </View>
-          )}
-        </KeyboardAvoidingView>
-      </SafeAreaView>
+      <View style={local.appBackground}>
+        <SafeAreaView testID="phone-surface" style={[styles.screen, local.phoneSurface]}>
+          <StatusBar style="dark" />
+          <KeyboardAvoidingView style={styles.grow} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+            {mode ? <ModeApp key={mode} mode={mode} switchMode={switchMode} /> : (
+              <View style={styles.center}>
+                {startError ? (
+                  <>
+                    <Notice error message={startError} />
+                    <Button title="Try again" onPress={restore} />
+                  </>
+                ) : <ActivityIndicator color={colors.accent} accessibilityLabel="Loading" />}
+              </View>
+            )}
+          </KeyboardAvoidingView>
+        </SafeAreaView>
+      </View>
     </SafeAreaProvider>
   );
 }
 
 const local = StyleSheet.create({
+  appBackground: { flex: 1, backgroundColor: colors.neutralSurface },
+  phoneSurface: { width: '100%', maxWidth: 430, alignSelf: 'center' },
+  todayHeader: { paddingTop: 7, gap: 16 },
+  todayTitle: { fontSize: 43, lineHeight: 49, letterSpacing: -1.9, color: colors.textPrimary, fontWeight: '700' },
+  todayDate: { fontSize: 14, lineHeight: 20, color: colors.textSecondary },
+  weekFrame: { flexGrow: 0, borderRadius: 20 },
+  controlSurface: { backgroundColor: colors.surface },
+  week: { flexGrow: 1, flexDirection: 'row', gap: 2, padding: 4 },
+  dayCell: { flex: 1, minWidth: 44, minHeight: 60, alignItems: 'center', justifyContent: 'center', gap: 3, borderRadius: 14 },
+  selectedDay: { backgroundColor: colors.accent },
+  dayName: { fontSize: 11, fontWeight: '700', color: colors.textSecondary },
+  dayNumber: { fontSize: 17, color: colors.textPrimary, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  selectedDayText: { color: colors.onAccent },
+  dayMark: { width: 4, height: 4, borderRadius: 2 },
+  filledDayMark: { backgroundColor: colors.accent },
+  selectedDayMark: { backgroundColor: colors.onAccent },
+  agendaSection: { gap: 10 },
+  agendaGroup: { flexDirection: 'row', gap: 12, alignItems: 'flex-start' },
+  dateMarker: { width: 48, minHeight: 54, alignSelf: 'center', alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: colors.schedule },
+  dateMarkerDay: { fontSize: 22, fontWeight: '700', color: colors.onSchedule, fontVariant: ['tabular-nums'] },
+  dateMarkerMonth: { fontSize: 11, fontWeight: '600', color: colors.onSchedule },
+  agendaGroupBody: { flex: 1, minWidth: 0, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.separator, borderRadius: 16 },
+  agendaDayTitle: { color: colors.accent, fontSize: 13, lineHeight: 16, fontWeight: '600', paddingTop: 8, paddingHorizontal: 12 },
+  agendaAssignment: { minHeight: 44, paddingHorizontal: 12, paddingTop: 2, paddingBottom: 4 },
   logo: { width: 37, height: 37, borderRadius: 11 },
-  brand: { fontSize: 16, fontWeight: '800', letterSpacing: -0.3, color: colors.green },
+  brand: { fontSize: 16, fontWeight: '800', letterSpacing: -0.3, color: colors.accent },
   signIn: { paddingTop: 55 },
-  heading: { gap: 4 },
-  hero: { borderRadius: 22, backgroundColor: colors.green, padding: 20, gap: 9, alignItems: 'flex-start' },
-  heroIcon: { backgroundColor: '#376054', borderRadius: 12, width: 41, height: 41, alignItems: 'center', justifyContent: 'center', marginBottom: 4 },
-  heroTitle: { color: '#FEFFF7', fontSize: 25, fontWeight: '800', letterSpacing: -0.5 },
-  heroSubtitle: { color: '#E4EEE6', fontSize: 14, lineHeight: 20 },
-  assignment: { minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12,
-    borderRadius: 16, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.paper },
-  pressed: { opacity: 0.69 },
-  pill: { maxWidth: 116, backgroundColor: colors.paleGreen, borderRadius: 100, paddingHorizontal: 8, paddingVertical: 5 },
-  pillText: { color: colors.green, fontSize: 12, fontWeight: '700' },
-  overdueWell: { backgroundColor: colors.paleClay },
-  overdueText: { color: colors.clay },
-  tabs: { backgroundColor: colors.paper, borderTopWidth: 1, borderColor: colors.line, flexDirection: 'row',
-    justifyContent: 'space-around', paddingVertical: 7, paddingHorizontal: 17, gap: 7 },
-  tab: { paddingVertical: 7, alignItems: 'center', gap: 4, borderRadius: 12, flex: 1 },
-  selectedTab: { backgroundColor: colors.paleGreen },
-  tabLabel: { fontSize: 13, color: colors.muted, fontWeight: '600' },
-  selectedLabel: { color: colors.green, fontWeight: '800' },
+  refresh: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  listSection: { gap: 8 },
+  listSurface: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.separator, borderRadius: 16 },
+  listDivider: { borderTopWidth: 1, borderColor: colors.separator },
+  assignment: { minHeight: 60, flexDirection: 'row', gap: 12, alignItems: 'center', paddingHorizontal: 14, paddingVertical: 10 },
+  assignmentMeta: { alignItems: 'flex-end', flexShrink: 1, gap: 4 },
+  pressed: { backgroundColor: colors.neutralSurface },
+  deviceRow: { minHeight: 44 },
+  statusBadge: { borderRadius: 6, paddingVertical: 2, paddingHorizontal: 6 },
+  attentionBadge: { backgroundColor: colors.dangerSurface },
+  reviewBadge: { backgroundColor: colors.reviewSurface },
+  statusText: { fontSize: 11, lineHeight: 15, fontWeight: '700' },
+  attentionText: { color: colors.danger },
+  reviewText: { color: colors.reviewText },
+  settingsContent: { paddingTop: 16, paddingBottom: 92, gap: 12 },
+  settingsRow: { borderTopWidth: 1, borderColor: colors.separator },
+  choreSettingsRow: { minHeight: 44 },
+  textAction: { minWidth: 44, minHeight: 44, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 4 },
+  newChoreAction: { alignSelf: 'center' },
+  actionLabel: { color: colors.accent, fontSize: 14, fontWeight: '700' },
+  dockScrollSpace: { paddingBottom: 112 },
+  dockPosition: { position: 'absolute', bottom: 14, left: 0, right: 0, alignItems: 'center' },
+  tabs: { flexDirection: 'row', position: 'relative', width: '88%', maxWidth: 370, padding: 4, borderRadius: 28 },
+  nativeDock: { backgroundColor: colors.dockSurface, shadowColor: colors.textPrimary,
+    shadowOpacity: 0.22, shadowRadius: 12, elevation: 6 },
+  dockSelection: { position: 'absolute', top: 4, bottom: 4, left: 4, borderRadius: 24, backgroundColor: colors.accent },
+  tab: { paddingVertical: 7, minHeight: 50, alignItems: 'center', justifyContent: 'center', gap: 3, flex: 1, borderRadius: 24 },
+  tabLabel: { fontSize: 11, color: colors.dockText, fontWeight: '600' },
+  selectedLabel: { color: colors.onAccent, fontWeight: '700' },
 });

@@ -10,7 +10,6 @@ export function initialChoreDraft(chore?: ChoreConfiguration) {
     timing_anchor: chore?.timing_anchor ?? 'completion_date',
     delay_days: String(chore?.delay_days ?? 1),
     opening_mode: chore?.opening_mode ?? 'at_handoff',
-    default_reminder_time: chore?.default_reminder_time.slice(0, 5) ?? '09:00',
     rotation_member_ids: chore?.rotation_member_ids ?? null,
   };
 }
@@ -20,9 +19,6 @@ export function configurationFromDraft(draft: ReturnType<typeof initialChoreDraf
   if (!title) throw new Error('Enter a chore title.');
   if (!/^\d+$/.test(draft.delay_days) || Number(draft.delay_days) > 36500) {
     throw new Error('Choose a delay from 0 to 36500 calendar days.');
-  }
-  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(draft.default_reminder_time)) {
-    throw new Error('Enter a default reminder time from 00:00 to 23:59.');
   }
   let approvals: number | null = null;
   if (draft.completion_mode === 'photo_with_approval') {
@@ -37,6 +33,6 @@ export function configurationFromDraft(draft: ReturnType<typeof initialChoreDraf
   }
   return {
     ...draft, title, checklist: draft.checklist.split('\n').map(line => line.trim()).filter(Boolean),
-    delay_days: Number(draft.delay_days), approvals_required: approvals,
+    delay_days: Number(draft.delay_days), approvals_required: approvals, default_reminder_time: '07:00',
   };
 }

@@ -90,7 +90,7 @@ test('chore setup, edits, reminders and completion use the saved chore and turn 
   await createChore(settings, 'a');
   await updateChore('chore', settings, 3);
   await setFirstAssignee('seeded-chore', 'b');
-  const preference = { chore_id: 'chore', preferred_time: '08:35', repeat_minutes: 15, muted: false };
+  const preference = { chore_id: 'chore', preferred_time: '08:35', repeat_minutes: 240, muted: false };
   await saveReminder({ ...preference, uses_default_time: false });
   await saveReminder({ ...preference, uses_default_time: true, muted: true });
   await finishChore('turn');
@@ -98,8 +98,8 @@ test('chore setup, edits, reminders and completion use the saved chore and turn 
     ['chore_create', { p_settings: settings, p_first_member_id: 'a' }],
     ['chore_update', { p_chore_id: 'chore', p_settings: settings, p_expected_revision: 3 }],
     ['chore_start', { p_chore_id: 'seeded-chore', p_first_member_id: 'b' }],
-    ['chore_save_preferences', { p_chore_id: 'chore', p_preferred_time: '08:35', p_repeat_minutes: 15, p_muted: false }],
-    ['chore_save_preferences', { p_chore_id: 'chore', p_preferred_time: null, p_repeat_minutes: 15, p_muted: true }],
+    ['chore_save_preferences', { p_chore_id: 'chore', p_preferred_time: '08:35', p_repeat_minutes: 240, p_muted: false }],
+    ['chore_save_preferences', { p_chore_id: 'chore', p_preferred_time: null, p_repeat_minutes: 240, p_muted: true }],
     ['chore_finish', { p_assignment_id: 'turn' }],
   ]);
 });

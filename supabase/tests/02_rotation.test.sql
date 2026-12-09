@@ -99,14 +99,14 @@ begin
   exception when sqlstate 'PT409' then null;
   end;
 
-  result := household.vote(proof_id, drashya, 'approve', '2026-12-08 08:59-07');
-  assert result ->> 'status' = 'complete' and (result ->> 'completed_at')::timestamptz = '2026-12-08 08:59-07', 'second approval completes the original turn';
-  assert household.vote(proof_id, drashya, 'approve', '2026-12-08 09:01-07') - 'photo_remaining_ms' = result - 'photo_remaining_ms',
+  result := household.vote(proof_id, drashya, 'approve', '2026-12-08 06:59-07');
+  assert result ->> 'status' = 'complete' and (result ->> 'completed_at')::timestamptz = '2026-12-08 06:59-07', 'second approval completes the original turn';
+  assert household.vote(proof_id, drashya, 'approve', '2026-12-08 07:01-07') - 'photo_remaining_ms' = result - 'photo_remaining_ms',
     'retrying the deciding vote returns the same completion';
   assert (select count(*) from household.assignments where chore_id = '00000000-0000-4000-8000-000000000101') = 2, 'only one successor is recorded';
-  assert (select row(assignee, day, first_reminder_at) = row(manav, date '2026-12-08', timestamptz '2026-12-08 09:00-07')
+  assert (select row(assignee, day, first_reminder_at) = row(manav, date '2026-12-08', timestamptz '2026-12-08 07:00-07')
           from household.assignments where chore_id = '00000000-0000-4000-8000-000000000101' and completed_at is null),
-    '08:59 approval on Tuesday opens Tuesday and sends at 09:00 Phoenix';
+    '06:59 approval on Tuesday opens Tuesday and sends at 07:00 Phoenix';
 
   perform set_config('request.jwt.claim.sub', drashya::text, true);
   perform public.chore_save_preferences('00000000-0000-4000-8000-000000000102', time '08:45', null, false);
@@ -129,7 +129,7 @@ begin
   assert result ->> 'status' = 'complete' and (result ->> 'had_photo')::boolean, 'Trash photo completes without a vote';
   assert (select count(*) from household.review_requests) = 3, 'Trash never creates review requests';
   assert (select first_reminder_at from household.assignments where chore_id = '00000000-0000-4000-8000-000000000102' and completed_at is null)
-    = '2026-12-11 09:00-07', 'Trash photo successor uses the actual completion date';
+    = '2026-12-11 07:00-07', 'Trash photo successor uses the actual completion date';
 end;
 $$;
 
@@ -173,12 +173,12 @@ begin
   select * into turn from household.assignments where chore_id = '00000000-0000-4000-8000-000000000101' and completed_at is null;
   proof_id := gen_random_uuid();
   perform household.submit_photo(turn.id, shubh, proof_id, jpeg, '2026-12-07 08:00-07');
-  perform household.vote(proof_id, dhaivat, 'approve', '2026-12-08 09:00-07');
-  perform household.vote(proof_id, drashya, 'approve', '2026-12-08 09:01-07');
+  perform household.vote(proof_id, dhaivat, 'approve', '2026-12-08 07:00-07');
+  perform household.vote(proof_id, drashya, 'approve', '2026-12-08 07:01-07');
   assert (select row(assignee, day, opens_at, first_reminder_at) =
-           row(manav, date '2026-12-08', timestamptz '2026-12-08 09:01-07', timestamptz '2026-12-09 09:00-07')
+           row(manav, date '2026-12-08', timestamptz '2026-12-08 07:01-07', timestamptz '2026-12-09 07:00-07')
           from household.assignments where chore_id = '00000000-0000-4000-8000-000000000101' and completed_at is null),
-    '09:01 approval opens Tuesday but shifts the reminder to Wednesday at 09:00 Phoenix';
+    '07:01 approval opens Tuesday but shifts the reminder to Wednesday at 07:00 Phoenix';
 end;
 $$;
 

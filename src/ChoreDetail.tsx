@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, StyleSheet, Text, View } from 'react-native';
 import { finishChore, loadAssignment, loadPhoto, submitPhoto, voteOnProof } from './backend';
 import {
-  calendarDate, currentPhoto, householdTime, messageOf, photoExpiryWindow, reviewProofId, statusOf,
+  choreDate, currentPhoto, householdDay, householdTime, messageOf, photoExpiryWindow, reviewProofId, statusOf,
   type Assignment, type ProofPhoto, type Vote,
 } from './models';
 import { discardProof, pickProof, type Proof } from './proof';
@@ -106,7 +106,7 @@ export function ChoreDetail({
             <Notice error message={failure} />
             <Button title="Try again" onPress={refresh} />
           </>
-        ) : <ActivityIndicator color={colors.green} accessibilityLabel="Loading chore" />}
+        ) : <ActivityIndicator color={colors.accent} accessibilityLabel="Loading chore" />}
       </>
     );
   }
@@ -155,22 +155,21 @@ export function ChoreDetail({
     return run(decision, () => voteOnProof(voteProofId, decision), true);
   }
 
+  const openingTime = householdTime(assignment.opens_at, timeZone);
+  const openingDate = choreDate(assignment, today, timeZone, { month: 'short', day: 'numeric' })
+    .replace(/^(Today|Tomorrow|Yesterday)$/, value => value.toLowerCase());
+  const reminderIsOpeningDay = scheduled && householdDay(assignment.opens_at, timeZone)
+    === householdDay(assignment.first_reminder_at, timeZone);
+
   return (
     <>
-      <ScreenHeader title="Chore details" onBack={onClose} />
-      <View style={styles.stack}>
-        <Text style={styles.small}>{calendarDate(assignment.day, { weekday: 'long', month: 'long', day: 'numeric' })}</Text>
-        <Text accessibilityRole="header" style={styles.display}>{assignment.title}</Text>
-      </View>
+      <ScreenHeader title="Chores" onBack={onClose} />
+      <Text accessibilityRole="header" style={styles.display}>{assignment.title}</Text>
       <Card>
-        <View style={styles.row}>
-          <View style={styles.iconWell}><Icon name={assignment.completed_at ? 'check' : 'clipboard'} /></View>
-          <View style={styles.grow}>
-            <Text style={styles.cardTitle}>{status}</Text>
-            <Text style={styles.paragraph}>{mine ? 'Assigned to you' : 'Assigned to ' + assignment.assignee_name}</Text>
-          </View>
-        </View>
-        {scheduled && <Text style={styles.paragraph}>This turn opens {householdTime(assignment.opens_at, timeZone, true)}.</Text>}
+        <Text style={styles.cardTitle}>{mine ? 'Assigned to you' : 'Assigned to ' + assignment.assignee_name}</Text>
+        {scheduled ? (
+          <Text style={styles.paragraph}>Opens {openingDate}{openingTime === '12:00 AM' ? '' : ` at ${openingTime}`}</Text>
+        ) : !assignment.completed_at && status !== 'Open' ? <Text style={styles.small}>{status}</Text> : null}
         {awaitingReview && <Text style={styles.paragraph}>{assignment.approvals_required} {assignment.approvals_required === 1 ? 'approval completes' : 'approvals complete'} this turn. Reminders pause during review.</Text>}
         {needsPhoto && (
           <Text style={styles.paragraph}>
@@ -179,7 +178,7 @@ export function ChoreDetail({
           </Text>
         )}
         {!assignment.completed_at && !awaitingReview && (
-          <Text style={styles.small}>First reminder scheduled for {householdTime(assignment.first_reminder_at, timeZone, true)}</Text>
+          <Text style={styles.small}>Reminder at {householdTime(assignment.first_reminder_at, timeZone, !reminderIsOpeningDay)}</Text>
         )}
         {assignment.completed_at && <Text style={styles.small}>Completed {householdTime(assignment.completed_at, timeZone, true)}</Text>}
       </Card>
@@ -239,5 +238,5 @@ export function ChoreDetail({
 }
 
 const local = StyleSheet.create({
-  photo: { height: 240, width: '100%', backgroundColor: colors.canvas, borderRadius: 13 },
+  photo: { height: 240, width: '100%', backgroundColor: colors.page, borderRadius: 13 },
 });

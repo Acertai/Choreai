@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <meta name="theme-color" content="#1D473D">
+    <meta name="theme-color" content="#F3F5F5">
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/icon-192.png">
     <title>ChoreAI</title>
@@ -11,6 +11,79 @@
       html, body, #root { height: 100%; }
       body { margin: 0; overflow: hidden; }
       #root { display: flex; flex: 1; }
+      :root {
+        --focus-ring: #20483D;
+        --accent-start: #2F6252;
+        --accent-end: #20483D;
+        --ink-glass: rgba(27, 41, 38, .92);
+        --glass-edge: rgba(255, 255, 255, .30);
+        --control-face: rgba(252, 253, 252, .90);
+        --lift-shadow: rgba(30, 57, 48, .14);
+      }
+      :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+      [data-testid="phone-surface"] {
+        background-image: radial-gradient(ellipse 360px 310px at 100% 0%, #E4EEEA 0%, transparent 100%);
+      }
+      [data-testid="day-strip"], [data-testid="refresh-control"] {
+        background-color: var(--control-face);
+        border: 1px solid #fff;
+        -webkit-backdrop-filter: blur(20px) saturate(145%);
+        backdrop-filter: blur(20px) saturate(145%);
+        box-shadow: 0 5px 16px var(--lift-shadow);
+      }
+      [data-testid="chore-dock"] {
+        background: var(--ink-glass);
+        -webkit-backdrop-filter: blur(22px) saturate(150%);
+        backdrop-filter: blur(22px) saturate(150%);
+        border: 1px solid var(--glass-edge);
+        box-shadow: 0 8px 24px rgba(20, 37, 31, .27), inset 0 1px 0 var(--glass-edge);
+      }
+      [data-testid^="dock-selection-"],
+      [data-testid="action-primary"],
+      [data-testid="calendar-day"][aria-pressed="true"],
+      [data-testid="clock-tick"][aria-pressed="true"],
+      [data-testid="schedule-tile"] {
+        background-image: linear-gradient(180deg, var(--accent-start), var(--accent-end));
+        box-shadow: 0 3px 8px var(--lift-shadow);
+      }
+      [data-testid^="dock-selection-"] {
+        width: calc((100% - 8px) / 3);
+        transition: transform 260ms cubic-bezier(.22,1,.36,1);
+      }
+      [data-testid="dock-selection-today"] { transform: translateX(0); }
+      [data-testid="dock-selection-history"] { transform: translateX(100%); }
+      [data-testid="dock-selection-settings"] { transform: translateX(200%); }
+      [data-testid="clock-face"] {
+        box-shadow: inset 0 0 0 1px #BECFC7, inset 0 3px 14px rgba(34,68,55,.10);
+      }
+      [data-testid="action-primary"], [data-testid="action-secondary"], [data-testid="action-quiet"],
+      [data-testid="chore-row"], [data-testid="calendar-day"], [data-testid="dock-tab"],
+      [data-testid="refresh-control"], [data-testid="clock-tick"] { transition: filter 150ms ease, background-color 150ms ease; }
+      [data-testid="action-primary"]:active, [data-testid="action-secondary"]:active,
+      [data-testid="calendar-day"]:active, [data-testid="dock-tab"]:active,
+      [data-testid="refresh-control"]:active, [data-testid="clock-tick"]:active { filter: brightness(.95); }
+      [data-testid="action-quiet"]:hover { text-decoration: underline; }
+      [data-testid="chore-page"] { animation: page-in 180ms ease-out both; }
+      [data-testid="reminder-sheet"] { animation: sheet-in 300ms cubic-bezier(.32,.72,0,1) both; }
+      @keyframes page-in { from { opacity: .65; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+      @keyframes sheet-in {
+        from { opacity: 0; transform: translateY(32px) scale(.985); filter: blur(2px); }
+        to { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        [data-testid="chore-page"], [data-testid="reminder-sheet"] { animation: none; }
+        [data-testid^="dock-selection-"], [data-testid="action-primary"], [data-testid="action-secondary"],
+        [data-testid="action-quiet"], [data-testid="chore-row"], [data-testid="calendar-day"],
+        [data-testid="dock-tab"], [data-testid="refresh-control"], [data-testid="clock-tick"] { transition: none; }
+      }
+      @media (prefers-reduced-transparency: reduce) {
+        [data-testid="day-strip"], [data-testid="refresh-control"] {
+          background-color: #FBFCFB; backdrop-filter: none; -webkit-backdrop-filter: none;
+        }
+        [data-testid="chore-dock"] {
+          background-color: #1B2926; backdrop-filter: none; -webkit-backdrop-filter: none;
+        }
+      }
     </style>
   </head>
   <body>
