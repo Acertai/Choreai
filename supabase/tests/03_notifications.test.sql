@@ -107,12 +107,12 @@ begin
 
   perform household.vote(proof_id, dhaivat, 'reject', '2026-12-07 08:40-07');
   perform household.vote(proof_id, drashya, 'reject', '2026-12-07 08:41-07');
-  select * into strict claimed from household.claim_deliveries('2026-12-07 09:00-07');
+  select * into strict claimed from household.claim_deliveries('2026-12-07 09:02-07');
   perform public.chore_save_preferences('00000000-0000-4000-8000-000000000101', time '08:05', 60, true);
-  assert not exists (select from household.prepare_delivery(claimed.id, claimed.claim_token, '2026-12-07 09:01-07')),
+  assert not exists (select from household.prepare_delivery(claimed.id, claimed.claim_token, '2026-12-07 09:03-07')),
     'a claimed repeat can be skipped when the assignee mutes the chore';
   perform public.chore_save_preferences('00000000-0000-4000-8000-000000000101', time '08:05', 60, false);
-  assert exists (select from household.due_delivery_targets('2026-12-07 09:01-07') where kind = 'reminder'),
+  assert exists (select from household.due_delivery_targets('2026-12-07 09:03-07') where kind = 'reminder'),
     'skipping a repeat leaves its existing cadence due when the chore is unmuted';
   select * into strict claimed from household.claim_deliveries('2026-12-09 08:41-07');
   select * into strict target from household.prepare_delivery(claimed.id, claimed.claim_token, '2026-12-09 08:41-07');

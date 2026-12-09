@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { Text } from 'react-native';
 import { createChore, setFirstAssignee, updateChore } from './backend';
 import { configurationFromDraft, initialChoreDraft } from './chore-draft';
+import { ClockPicker, clockTime } from './ClockPicker';
 import { messageOf, type Chore, type ChoreConfiguration, type Member, type Overview } from './models';
 import { RotationOrder } from './RotationSettings';
 import { Button, Card, Choices, Disclosure, Field, Notice, ScreenHeader, styles } from './ui';
@@ -83,6 +84,7 @@ export function ChoreSettings({ chore, startOnly, overview, close, refresh }: {
           {completionOptions.find(option => option.value === review.completion_mode)?.label}
           {review.approvals_required !== null && ` · ${review.approvals_required} ${review.approvals_required === 1 ? 'approval' : 'approvals'}`}
         </Text>
+        <Text style={styles.paragraph}>Default first reminder · {clockTime(review.default_reminder_time)}</Text>
         {chore && <Text style={styles.small}>Updated rules apply to future turns.</Text>}
       </>}
       {error ? <Notice error message={error} /> : null}
@@ -123,6 +125,8 @@ export function ChoreSettings({ chore, startOnly, overview, close, refresh }: {
             onChangeText={delay_days => update({ delay_days })} />
           <Choices label="Count delay from" prefix="" options={timingOptions} selected={draft.timing_anchor}
             onChange={timing_anchor => update({ timing_anchor })} />
+          <ClockPicker title={`Default first reminder at ${clockTime(draft.default_reminder_time)}`}
+            value={draft.default_reminder_time} onChange={default_reminder_time => update({ default_reminder_time })} />
           <Choices label="Turn opens" prefix="" options={openingOptions} selected={draft.opening_mode}
             onChange={opening_mode => update({ opening_mode })} />
           <Choices label="Rotation" prefix="" options={[

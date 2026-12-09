@@ -16,7 +16,7 @@ The lineup fix can be applied on its own before the frontend release. If you run
 
 ## Priority 2 · Coordinate the reminder rollout
 
-The updated UI defaults the first reminder to **7:00 AM**, preserves personal reminder times, and supports repeats from **1 to 12 hours**. Before releasing it, apply the [hourly repeat migration](../supabase/migrations/202612090001_reminder_controls.sql) and [7:00 AM default migration](../supabase/migrations/202612090003_default_first_reminder.sql) as part of the pending migration chain. Check push delivery on a household phone after rollout. The local preview verified the settings UI, and the live push delivery path requires a phone check.
+Before releasing the updated UI, apply the pending migrations in order. The [reminder corrections spec](superpowers/specs/2026-12-09-choreai-reminder-corrections-design.md) defines which chores move to **7:00 AM**, how a personal clock edit affects a scheduled opening, and when a repeat is due. Check push delivery on a household phone after rollout.
 
 ## Priority 3 · Catch database regressions in CI
 

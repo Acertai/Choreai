@@ -14,6 +14,7 @@ declare
   trash constant uuid := '00000000-0000-4000-8000-000000000102';
   reminder_at timestamptz;
   expected_at timestamptz;
+  dispatched_at timestamptz;
   invalid_minutes integer;
   turn_id uuid;
   saved jsonb;
@@ -34,18 +35,23 @@ begin
   assert saved->>'repeat_minutes' = '240';
 
   turn_id := (household.start(trash, owner, '2026-12-07 06:00-07')->>'id')::uuid;
-  foreach expected_at in array array[
-    timestamptz '2026-12-10 07:00-07', '2026-12-10 11:00-07', '2026-12-10 15:00-07',
-    '2026-12-10 19:00-07', '2026-12-10 23:00-07', '2026-12-11 03:00-07'
-  ] loop
-    assert not exists (select from household.due_delivery_targets(expected_at - interval '1 minute')),
-      'nothing is due before the next four-hour slot';
+  for expected_at, dispatched_at in
+    select * from (values
+      (timestamptz '2026-12-10 07:00-07', timestamptz '2026-12-10 10:55-07'),
+      ('2026-12-10 14:55-07', '2026-12-10 15:02-07'),
+      ('2026-12-10 19:02-07', '2026-12-10 19:02-07'),
+      ('2026-12-10 23:02-07', '2026-12-10 23:02-07'),
+      ('2026-12-11 03:02-07', '2026-12-11 03:02-07')
+    ) as schedule(due_at, dispatch_at)
+  loop
+    assert not exists (select from household.due_delivery_targets(expected_at - interval '1 second')),
+      'the first reminder follows the chosen clock time and repeats wait the full interval';
     select due_at into strict reminder_at from household.due_delivery_targets(expected_at);
-    assert reminder_at = expected_at, 'repeats follow the first reminder even when a dispatch runs late';
-    select * into strict claimed from household.claim_deliveries(expected_at + interval '1 minute');
-    assert (select count(*) from household.prepare_delivery(claimed.id, claimed.claim_token, expected_at + interval '1 minute')) = 1;
+    assert reminder_at = expected_at, 'a late dispatch starts a fresh four-hour interval';
+    select * into strict claimed from household.claim_deliveries(dispatched_at);
+    assert (select count(*) from household.prepare_delivery(claimed.id, claimed.claim_token, dispatched_at)) = 1;
     assert household.record_delivery(claimed.id, claimed.claim_token, 'ambiguous', null, 'Test');
-    assert not exists (select from household.due_delivery_targets(expected_at + interval '1 minute'));
+    assert not exists (select from household.due_delivery_targets(dispatched_at)), 'missed repeats do not accumulate';
   end loop;
 
   perform household.finish(turn_id, owner, '2026-12-11 04:00-07');

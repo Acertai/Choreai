@@ -6,14 +6,14 @@ import { messageOf, type ReminderPreference } from './models';
 import { Button, Disclosure, Notice, styles } from './ui';
 
 export function ReminderSettings({
-  title, preference, onSaved,
-}: { title: string; preference: ReminderPreference; onSaved: (saved: ReminderPreference) => void }) {
+  title, defaultTime, preference, onSaved,
+}: { title: string; defaultTime: string; preference: ReminderPreference; onSaved: (saved: ReminderPreference) => void }) {
   const [draft, setDraft] = useState<ReminderPreference | null>(null);
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
   const [error, setError] = useState('');
   const current = draft ?? preference;
-  const firstTime = current.uses_default_time ? '07:00' : current.preferred_time;
+  const firstTime = current.uses_default_time ? defaultTime : current.preferred_time;
   const repeatMinutes = current.repeat_minutes === null ? null : Math.max(current.repeat_minutes, 60);
 
   function update(change: Partial<ReminderPreference>) {
@@ -52,6 +52,10 @@ export function ReminderSettings({
             disabled={busy} onChange={(hours) => update({ repeat_minutes: hours === null ? null : hours * 60 })} />
         </View>
       </View>
+      {!current.uses_default_time && (
+        <Button title={`Use chore default (${clockTime(defaultTime)})`} quiet disabled={busy}
+          onPress={() => update({ uses_default_time: true, preferred_time: defaultTime })} />
+      )}
       <View style={styles.row}>
         <Text style={[styles.label, styles.grow]}>Mute {title} reminders</Text>
         <Switch accessibilityLabel={`Mute ${title} reminders`} value={current.muted} disabled={busy}

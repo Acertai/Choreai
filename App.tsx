@@ -313,7 +313,7 @@ function Settings({
               const preference = overview.preferences.find(({ chore_id }) => chore_id === chore.id);
               return preference ? (
                 <View key={chore.id} style={local.settingsRow}>
-                  <ReminderSettings title={chore.title}
+                  <ReminderSettings title={chore.title} defaultTime={chore.default_reminder_time}
                     preference={preference} onSaved={onReminderSaved} />
                 </View>
               ) : null;
