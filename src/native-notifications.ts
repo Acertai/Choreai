@@ -8,6 +8,10 @@ const deviceKey = 'chores.push-device';
 const channel = 'chore-reminders';
 let deviceUpdate: Promise<unknown> = Promise.resolve();
 
+function pendingDisconnectKey(memberId: string) {
+  return 'chores.push-disconnect.' + memberId;
+}
+
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
     shouldShowBanner: true,
@@ -32,11 +36,14 @@ async function getToken() {
   return (await Notifications.getExpoPushTokenAsync({ projectId })).data;
 }
 
-async function connect(memberId: string, previous = '') {
+async function connect(memberId: string, previous: string, userRequested = false) {
   const token = await getToken();
+  const pendingKey = pendingDisconnectKey(memberId);
+  if (!userRequested && await AsyncStorage.getItem(pendingKey)) return;
   await registerDevice(token);
   if (previous && previous !== token) await unregisterDevice(previous);
   await AsyncStorage.setItem(deviceKey, JSON.stringify({ memberId, token }));
+  if (userRequested) await AsyncStorage.removeItem(pendingKey);
 }
 
 function updateDevice<T>(operation: () => Promise<T>) {
@@ -47,11 +54,17 @@ function updateDevice<T>(operation: () => Promise<T>) {
 
 export async function remindersEnabled(memberId: string) {
   const device = await savedDevice();
-  return device?.memberId === memberId && allowed(await Notifications.getPermissionsAsync());
+  return device?.memberId === memberId &&
+    !await AsyncStorage.getItem(pendingDisconnectKey(memberId)) &&
+    allowed(await Notifications.getPermissionsAsync());
 }
 
 export function syncReminderToken(memberId: string) {
   return updateDevice(async () => {
+    if (await AsyncStorage.getItem(pendingDisconnectKey(memberId))) {
+      await disconnect(memberId);
+      return;
+    }
     const device = await savedDevice();
     if (device?.memberId !== memberId) return;
     if (allowed(await Notifications.getPermissionsAsync())) await connect(memberId, device.token);
@@ -72,20 +85,28 @@ export function enableReminders(memberId: string) {
     const permissions = allowed(current) ? current : await Notifications.requestPermissionsAsync();
     if (!allowed(permissions)) return false;
     const previous = await savedDevice();
-    await connect(memberId, previous?.memberId === memberId ? previous.token : '');
+    await connect(memberId, previous?.memberId === memberId ? previous.token : '', true);
     return true;
   });
 }
 
-async function disconnect(memberId: string) {
+async function disconnect(memberId: string, signal?: AbortSignal) {
+  const pendingKey = pendingDisconnectKey(memberId);
+  const pendingToken = await AsyncStorage.getItem(pendingKey);
   const current = await savedDevice();
-  if (current?.memberId !== memberId) return;
-  await unregisterDevice(current.token);
-  await AsyncStorage.removeItem(deviceKey);
+  if (signal?.aborted) return;
+  const token = current?.memberId === memberId ? current.token : pendingToken;
+  if (token) await unregisterDevice(token, signal);
+  if (current?.memberId === memberId) await AsyncStorage.removeItem(deviceKey);
+  await AsyncStorage.removeItem(pendingKey);
 }
 
-export function disableReminders(memberId: string) {
-  return updateDevice(() => disconnect(memberId));
+export async function disableReminders(memberId: string, signal: AbortSignal) {
+  const current = await savedDevice();
+  if (current?.memberId === memberId) {
+    await AsyncStorage.setItem(pendingDisconnectKey(memberId), current.token);
+  }
+  await updateDevice(() => disconnect(memberId, signal));
 }
 
 export function watchReminderTaps(open: (id: string) => void) {

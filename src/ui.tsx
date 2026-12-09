@@ -13,7 +13,7 @@ export const colors = {
 export type IconName = keyof typeof Feather.glyphMap;
 
 export function Icon({ name, size = 21, color = colors.green }: { name: IconName; size?: number; color?: string }) {
-  return <Feather name={name} size={size} color={color} accessible={false} />;
+  return <Feather name={name} size={size} color={color} accessible={false} aria-hidden />;
 }
 
 export function Button({
@@ -81,7 +81,7 @@ export function ScreenHeader({ title, onBack }: { title: string; onBack: () => v
       <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={onBack} style={styles.iconWell}>
         <Icon name="chevron-left" />
       </Pressable>
-      <Text style={styles.screenHeaderTitle}>{title}</Text>
+      <Text accessibilityRole="header" style={styles.screenHeaderTitle}>{title}</Text>
     </View>
   );
 }
@@ -117,4 +117,30 @@ export const styles = StyleSheet.create({
   noticeText: { flex: 1, color: colors.green, fontSize: 14, lineHeight: 20 },
   screenHeader: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   screenHeaderTitle: { flex: 1, fontSize: 17, fontWeight: '700', color: colors.ink },
+});
+
+export function Choices<T extends string | number | null>({ label, options, selected, onChange, disabled = false, prefix = label }: {
+  label: string; options: { value: T; label: string }[]; selected: T; onChange: (value: T) => void;
+  disabled?: boolean; prefix?: string;
+}) {
+  return (
+    <View style={styles.stack}>
+      <Text style={styles.label}>{label}</Text>
+      <View accessibilityRole="radiogroup" accessibilityLabel={label} style={choiceStyles.options}>
+        {options.map(option => (
+          <Pressable key={String(option.value)} accessibilityRole="radio" accessibilityLabel={`${prefix} ${option.label}`.trim()}
+            accessibilityState={{ checked: option.value === selected, disabled }} disabled={disabled}
+            onPress={() => onChange(option.value)} style={[choiceStyles.option, option.value === selected && choiceStyles.selected]}>
+            <Text style={styles.label}>{option.label}</Text>
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+const choiceStyles = StyleSheet.create({
+  options: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  option: { borderColor: colors.line, borderWidth: 1, borderRadius: 13, padding: 11, minHeight: 44 },
+  selected: { backgroundColor: colors.paleGreen, borderColor: colors.green },
 });

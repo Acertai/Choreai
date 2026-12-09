@@ -7,12 +7,16 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
-  loadOverview, restoreBackendMode, reviewAvailable, selectBackendMode, signIn, supabase, type BackendMode,
+  loadHistory, loadOverview, restoreBackendMode, reviewAvailable, selectBackendMode, signIn, signOut, supabase, type BackendMode,
 } from './src/backend';
+import { ChoreSettings } from './src/ChoreSettings';
 import { ChoreDetail } from './src/ChoreDetail';
-import { ChoreEditor } from './src/ChoreEditor';
+import { ReminderSettings } from './src/ReminderSettings';
+import { RotationSettings } from './src/RotationSettings';
+import { signOutOfDevice } from './src/device-sign-out';
 import {
-  calendarDate, householdTime, messageOf, reminderIntervalLabel, statusOf, type Assignment, type ChoreSchedule, type Overview,
+  calendarDate, householdTime, mergeHistory, messageOf, overviewWithReminder, statusOf, todayActivity,
+  type Assignment, type Chore, type HistoryCursor, type Overview, type ReminderPreference,
 } from './src/models';
 import {
   disableReminders, enableReminders, remindersEnabled, syncReminderToken, watchReminderTaps,
@@ -20,7 +24,6 @@ import {
 import { Button, Card, Empty, Field, Icon, Notice, colors, styles, type IconName } from './src/ui';
 
 type Tab = 'Today' | 'History' | 'Settings';
-type Screen = { type: 'assignment'; id: string } | { type: 'editor'; chore: ChoreSchedule | null };
 
 const tabs: { label: Tab; icon: IconName }[] = [
   { label: 'Today', icon: 'home' },
@@ -89,6 +92,9 @@ function SignIn({ mode, switchMode }: { mode: BackendMode; switchMode: (mode: Ba
             });
           }} />
       )}
+      {Platform.OS === 'web' && !window.matchMedia('(display-mode: standalone)').matches && (
+        <Notice message="Install ChoreAI from your browser menu. On iPhone, open Safari and choose Add to Home Screen." />
+      )}
       <PrivacyLink />
     </ScrollView>
   );
@@ -97,9 +103,7 @@ function SignIn({ mode, switchMode }: { mode: BackendMode; switchMode: (mode: Ba
 function AssignmentRow({ assignment, overview, open }: { assignment: Assignment; overview: Overview; open: () => void }) {
   const status = statusOf(assignment, overview.today);
   const date = calendarDate(assignment.day, { month: 'short', day: 'numeric' });
-  const context = status === 'Overdue' ? date :
-    status === 'Done' && assignment.completed_at ? householdTime(assignment.completed_at, overview.time_zone, true) :
-    householdTime(assignment.first_reminder_at, overview.time_zone);
+  const context = assignment.completed_at ? householdTime(assignment.completed_at, overview.time_zone, true) : date;
 
   return (
     <Pressable accessibilityRole="button" onPress={open} style={({ pressed }) => [local.assignment, pressed && local.pressed]}>
@@ -120,11 +124,12 @@ function AssignmentRow({ assignment, overview, open }: { assignment: Assignment;
 }
 
 function Today({ overview, open }: { overview: Overview; open: (id: string) => void }) {
-  const mine = overview.assignments.filter((chore) => chore.assignee_id === overview.member.id && !chore.completed_at);
-  const household = overview.assignments.filter((chore) =>
-    (chore.day === overview.today || !chore.completed_at) && (chore.assignee_id !== overview.member.id || !!chore.completed_at),
+  const { assignments, completedCount, pendingReviews } = todayActivity(overview);
+  const mine = assignments.filter((chore) => chore.assignee_id === overview.member.id && !chore.completed_at);
+  const myOpenCount = mine.filter(({ actions }) => actions.can_submit_photo || actions.can_mark_done).length;
+  const household = assignments.filter((chore) =>
+    (chore.assignee_id !== overview.member.id || !!chore.completed_at) && !pendingReviews.includes(chore),
   );
-  const doneToday = overview.assignments.filter((chore) => chore.day === overview.today && chore.completed_at).length;
 
   return (
     <>
@@ -135,9 +140,15 @@ function Today({ overview, open }: { overview: Overview; open: (id: string) => v
       </View>
       <View style={local.hero}>
         <View style={local.heroIcon}><Icon name="clipboard" size={23} color={colors.gold} /></View>
-        <Text style={local.heroTitle}>{mine.length ? `You have ${mine.length} open ${mine.length === 1 ? 'chore' : 'chores'}` : 'You’re all caught up'}</Text>
-        <Text style={local.heroSubtitle}>{`${doneToday} completed by the household today`}</Text>
+        <Text style={local.heroTitle}>{myOpenCount ? `You have ${myOpenCount} open ${myOpenCount === 1 ? 'chore' : 'chores'}` : pendingReviews.length ? (pendingReviews.length === 1 ? `Review ${pendingReviews[0].title}` : `${pendingReviews.length} photos need review`) : 'You’re all caught up'}</Text>
+        <Text style={local.heroSubtitle}>{`${completedCount} completed by the household today`}</Text>
       </View>
+      {pendingReviews.length > 0 && (
+        <View style={styles.stack}>
+          <Text accessibilityRole="header" style={styles.sectionTitle}>Review requests</Text>
+          {pendingReviews.map((assignment) => <AssignmentRow key={assignment.id} assignment={assignment} overview={overview} open={() => open(assignment.id)} />)}
+        </View>
+      )}
       {mine.length > 0 && (
         <View style={styles.stack}>
           <Text accessibilityRole="header" style={styles.sectionTitle}>Your chores</Text>
@@ -157,8 +168,12 @@ function Today({ overview, open }: { overview: Overview; open: (id: string) => v
 }
 
 function Settings({
-  overview, onEdit, onSignOut,
-}: { overview: Overview; onEdit: (chore: ChoreSchedule | null) => void; onSignOut: () => Promise<void> }) {
+  overview, refresh, onReminderSaved, onSignOut,
+}: {
+  overview: Overview; refresh: () => Promise<void>; onReminderSaved: (saved: ReminderPreference) => void;
+  onSignOut: () => Promise<void>;
+}) {
+  const [editor, setEditor] = useState<{ chore?: Chore; startOnly?: boolean } | null>(null);
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [busy, setBusy] = useState<'reminders' | 'signout' | null>(null);
   const [denied, setDenied] = useState(false);
@@ -204,6 +219,12 @@ function Settings({
     }
   }
 
+  if (editor && overview.member.is_admin) {
+    const chore = editor.chore ? overview.chores.find((item) => item.id === editor.chore?.id) ?? editor.chore : undefined;
+    return <ChoreSettings chore={chore} startOnly={editor.startOnly} overview={overview}
+      close={() => setEditor(null)} refresh={refresh} />;
+  }
+
   return (
     <>
       <Brand />
@@ -218,35 +239,44 @@ function Settings({
         </View>
       </Card>
       <Card>
+        <Text accessibilityRole="header" style={styles.sectionTitle}>Household chores</Text>
+        {overview.member.is_admin && <Button title="New chore" icon="plus" onPress={() => setEditor({})} />}
+        {overview.chores.map(chore => {
+          const current = overview.assignments.find(turn => turn.chore_id === chore.id && !turn.completed_at);
+          return <View key={chore.id} style={styles.stack}>
+            <View>
+              <Text style={styles.cardTitle}>{chore.title}</Text>
+              <Text style={styles.small}>{current ? `Assigned to ${current.assignee_name}` :
+                chore.initialized ? 'Rotation started' : 'First assignee needed'}</Text>
+            </View>
+            {overview.member.is_admin && <>
+              <Button title={`Edit ${chore.title}`} secondary onPress={() => setEditor({ chore })} />
+              {!chore.initialized && <Button title={`Start ${chore.title}`} onPress={() => setEditor({ chore, startOnly: true })} />}
+            </>}
+          </View>;
+        })}
+      </Card>
+      <Card>
         <Text accessibilityRole="header" style={styles.sectionTitle}>Reminders</Text>
-        <Text style={styles.paragraph}>Get reminders for your assigned chores until you submit photo proof.</Text>
+        <Text style={styles.paragraph}>Reminder times use {overview.time_zone}. Photo review alerts use this phone’s notification permission. Muting a chore leaves review alerts on. Review requests also appear on Today.</Text>
         {enabled ? <Notice message="Reminders are enabled on this phone." /> : (
           <Button title="Enable reminders" icon="bell" onPress={enable}
             disabled={busy === 'signout' || enabled === null && !error} busy={busy === 'reminders'} />
         )}
-        {denied && <Button title="Open phone settings" icon="settings" onPress={() => {
+        {Platform.OS === 'web' && denied &&
+          <Notice message="Allow notifications in this browser or in your phone’s notification settings." />}
+        {Platform.OS !== 'web' && (enabled || denied) && <Button title="Open phone settings" icon="settings" onPress={() => {
           Linking.openSettings().catch((failure) => setError(messageOf(failure)));
         }} secondary />}
       </Card>
-      {overview.member.is_admin && (
-        <Card>
-          <Text accessibilityRole="header" style={styles.sectionTitle}>Chore schedules</Text>
-          {overview.chores.map((chore) => (
-            <Pressable key={chore.id} accessibilityRole="button" accessibilityLabel={`Edit ${chore.title}`}
-              onPress={() => onEdit(chore)} style={local.schedule}>
-              <View style={styles.grow}>
-                <Text style={styles.cardTitle}>{chore.title}</Text>
-                <Text style={styles.small}>Every {reminderIntervalLabel(chore.reminder_interval_minutes)}</Text>
-              </View>
-              <Icon name="edit-2" size={17} />
-            </Pressable>
-          ))}
-          <Button title="Add chore" icon="plus" secondary onPress={() => onEdit(null)} />
-        </Card>
-      )}
+      {overview.chores.map((chore) => {
+        const preference = overview.preferences.find(({ chore_id }) => chore_id === chore.id);
+        return preference ? <ReminderSettings key={chore.id} title={chore.title} defaultTime={chore.default_reminder_time} preference={preference} onSaved={onReminderSaved} /> : null;
+      })}
+      <RotationSettings overview={overview} refresh={refresh} />
       <Card>
         <Text accessibilityRole="header" style={styles.sectionTitle}>Photo retention</Text>
-        <Text style={styles.paragraph}>Photos are deleted every Monday at midnight in your household’s time zone. Completion history stays available.</Text>
+        <Text style={styles.paragraph}>Photo access ends seven days after upload. Completion history and votes stay available.</Text>
       </Card>
       <PrivacyLink />
       {error ? <Notice message={error} error /> : null}
@@ -255,16 +285,67 @@ function Settings({
   );
 }
 
+function History({ overview, open }: { overview: Overview; open: (id: string) => void }) {
+  const [items, setItems] = useState<Assignment[]>([]);
+  const [cursor, setCursor] = useState<HistoryCursor | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const request = useRef(0);
+
+  const load = useCallback(async (before: HistoryCursor | null) => {
+    const version = ++request.current;
+    setBusy(true);
+    setError('');
+    try {
+      const page = await loadHistory(before);
+      if (version !== request.current) return;
+      setItems((current) => before ? mergeHistory(current, page.items) : page.items);
+      setCursor(page.next_cursor);
+      setLoaded(true);
+    } catch (failure) {
+      if (version === request.current) setError(messageOf(failure));
+    } finally {
+      if (version === request.current) setBusy(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load(null);
+    return () => { request.current += 1; };
+  }, [load]);
+
+  return (
+    <>
+      <Brand />
+      <Text accessibilityRole="header" style={styles.display}>History</Text>
+      {items.map((assignment) => (
+        <AssignmentRow key={assignment.id} assignment={assignment} overview={overview} open={() => open(assignment.id)} />
+      ))}
+      {!loaded && !error ? <ActivityIndicator color={colors.green} accessibilityLabel="Loading history" /> : null}
+      {loaded && items.length === 0 ? <Empty icon="check-circle" title="No completed chores yet" body="Completed chore turns appear here." /> : null}
+      {error ? <Notice message={error} error /> : null}
+      {error && !loaded ? <Button title="Try again" onPress={() => load(null)} /> : null}
+      {cursor ? <Button title="Load earlier chores" onPress={() => load(cursor)} busy={busy} disabled={busy} /> : null}
+    </>
+  );
+}
+
 function Household({ userId }: { userId: string }) {
   const [overview, setOverview] = useState<Overview>();
   const [tab, setTab] = useState<Tab>('Today');
-  const [screen, setScreen] = useState<Screen | null>(null);
+  const [assignmentId, setAssignmentId] = useState<string | null>(null);
+  const [detailVersion, setDetailVersion] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const refreshVersion = useRef(0);
+  const mounted = useRef(true);
+  const signOutRequest = useRef<Promise<void> | null>(null);
 
   const refresh = useCallback(async () => {
+    if (!mounted.current) return;
     const version = ++refreshVersion.current;
+    setDetailVersion(version);
     setRefreshing(true);
     setError('');
     try {
@@ -277,13 +358,23 @@ function Household({ userId }: { userId: string }) {
     }
   }, []);
 
-  const open = useCallback((id: string) => setScreen({ type: 'assignment', id }), []);
-  const close = useCallback(() => setScreen(null), []);
+  function applyReminder(saved: ReminderPreference) {
+    if (!mounted.current) return;
+    setOverview((current) => current && overviewWithReminder(current, saved));
+    void refresh();
+  }
+
+  const open = useCallback((id: string) => setAssignmentId(id), []);
+  const close = useCallback(() => setAssignmentId(null), []);
 
   useEffect(() => {
+    mounted.current = true;
     void refresh();
     void syncReminderToken(userId).catch(() => {});
-    const unwatch = watchReminderTaps(open);
+    const unwatch = watchReminderTaps((id) => {
+      open(id);
+      void refresh();
+    });
     const foreground = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
         void refresh();
@@ -291,6 +382,7 @@ function Household({ userId }: { userId: string }) {
       }
     });
     return () => {
+      mounted.current = false;
       ++refreshVersion.current;
       unwatch();
       foreground.remove();
@@ -298,18 +390,21 @@ function Household({ userId }: { userId: string }) {
   }, [open, refresh, userId]);
 
   useEffect(() => {
+    if (Platform.OS === 'web') return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (!screen) return false;
+      if (!assignmentId) return false;
       close();
       return true;
     });
     return () => subscription.remove();
-  }, [close, screen]);
+  }, [close, assignmentId]);
 
-  async function signOut() {
-    await disableReminders(userId);
-    const result = await supabase?.auth.signOut({ scope: 'local' });
-    if (result?.error) throw result.error;
+  function leaveHousehold() {
+    if (!signOutRequest.current) {
+      signOutRequest.current = signOutOfDevice((signal) => disableReminders(userId, signal), signOut)
+        .finally(() => { signOutRequest.current = null; });
+    }
+    return signOutRequest.current;
   }
 
   if (!overview) {
@@ -320,7 +415,7 @@ function Household({ userId }: { userId: string }) {
           <>
             <Notice message={error} error />
             <Button title="Try again" onPress={refresh} />
-            <Button title="Sign out" secondary onPress={() => signOut().catch((failure) => setError(messageOf(failure)))} />
+            <Button title="Sign out" secondary onPress={() => leaveHousehold().catch((failure) => setError(messageOf(failure)))} />
           </>
         ) : <ActivityIndicator color={colors.green} accessibilityLabel="Loading household" />}
       </View>
@@ -330,32 +425,32 @@ function Household({ userId }: { userId: string }) {
   return (
     <>
       <ScrollView
-        key={screen?.type === 'assignment' ? screen.id : screen?.type ?? tab}
+        key={assignmentId ?? tab}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.content}
-        refreshControl={screen ? undefined : <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.green} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.green} />}
       >
-        {!screen && error ? <Notice message={error} error /> : null}
-        {screen?.type === 'assignment' ? (
-          <ChoreDetail assignmentId={screen.id} overview={overview} onClose={close} onSaved={refresh} />
-        ) : screen?.type === 'editor' ? (
-          <ChoreEditor overview={overview} chore={screen.chore} onClose={close} onSaved={() => { close(); void refresh(); }} />
-        ) : tab === 'Today' ? <Today overview={overview} open={open} />
-          : tab === 'History' ? (
-            <>
-              <Brand />
-              <Text accessibilityRole="header" style={styles.display}>History</Text>
-              {overview.history.length ? overview.history.map((assignment) => (
-                <AssignmentRow key={assignment.id} assignment={assignment} overview={overview} open={() => open(assignment.id)} />
-              )) : <Empty icon="check-circle" title="No completed chores yet" body="A chore appears here once its photo is saved." />}
-            </>
-          ) : <Settings overview={overview} onEdit={(chore) => setScreen({ type: 'editor', chore })} onSignOut={signOut} />}
+        {!assignmentId && error ? <Notice message={error} error /> : null}
+        {assignmentId ? (
+          <ChoreDetail assignmentId={assignmentId} today={overview.today} timeZone={overview.time_zone}
+            memberId={overview.member.id} refreshVersion={detailVersion} onClose={close} refresh={refresh} />
+        ) : tab === 'Today' ? (
+          <>
+            <Today overview={overview} open={open} />
+            {Platform.OS === 'web' && <Button title="Refresh" onPress={refresh} busy={refreshing} secondary />}
+          </>
+        )
+          : tab === 'History' ? <History key={detailVersion} overview={overview} open={open} />
+          : <Settings overview={overview} refresh={refresh} onReminderSaved={applyReminder} onSignOut={leaveHousehold} />}
       </ScrollView>
-      {!screen && (
+      {!assignmentId && (
         <View style={local.tabs}>
           {tabs.map(({ label, icon }) => (
             <Pressable key={label} accessibilityRole="tab" accessibilityState={{ selected: tab === label }}
-              onPress={() => setTab(label)} style={[local.tab, tab === label && local.selectedTab]}>
+              onPress={() => {
+                setTab(label);
+                if (label === 'Today') void refresh();
+              }} style={[local.tab, tab === label && local.selectedTab]}>
               <Icon name={icon} size={21} color={tab === label ? colors.green : colors.muted} />
               <Text style={[local.tabLabel, tab === label && local.selectedLabel]}>{label}</Text>
             </Pressable>
@@ -396,9 +491,16 @@ function ModeApp({ mode, switchMode }: { mode: BackendMode; switchMode: (mode: B
 
 export default function App() {
   const [mode, setMode] = useState<BackendMode>();
-  useEffect(() => {
-    restoreBackendMode().then(setMode).catch(() => setMode('household'));
+  const [startError, setStartError] = useState('');
+
+  const restore = useCallback(() => {
+    setStartError('');
+    void restoreBackendMode().then(setMode).catch(() => setStartError('Could not open app storage. Try again.'));
   }, []);
+
+  useEffect(() => {
+    restore();
+  }, [restore]);
 
   async function switchMode(next: BackendMode) {
     await selectBackendMode(next);
@@ -410,8 +512,16 @@ export default function App() {
       <SafeAreaView style={styles.screen}>
         <StatusBar style="dark" />
         <KeyboardAvoidingView style={styles.grow} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          {mode ? <ModeApp key={mode} mode={mode} switchMode={switchMode} />
-            : <View style={styles.center}><ActivityIndicator color={colors.green} accessibilityLabel="Loading" /></View>}
+          {mode ? <ModeApp key={mode} mode={mode} switchMode={switchMode} /> : (
+            <View style={styles.center}>
+              {startError ? (
+                <>
+                  <Notice error message={startError} />
+                  <Button title="Try again" onPress={restore} />
+                </>
+              ) : <ActivityIndicator color={colors.green} accessibilityLabel="Loading" />}
+            </View>
+          )}
         </KeyboardAvoidingView>
       </SafeAreaView>
     </SafeAreaProvider>
@@ -430,7 +540,7 @@ const local = StyleSheet.create({
   assignment: { minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12,
     borderRadius: 16, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.paper },
   pressed: { opacity: 0.69 },
-  pill: { backgroundColor: colors.paleGreen, borderRadius: 100, paddingHorizontal: 8, paddingVertical: 5 },
+  pill: { maxWidth: 116, backgroundColor: colors.paleGreen, borderRadius: 100, paddingHorizontal: 8, paddingVertical: 5 },
   pillText: { color: colors.green, fontSize: 12, fontWeight: '700' },
   overdueWell: { backgroundColor: colors.paleClay },
   overdueText: { color: colors.clay },
@@ -440,6 +550,4 @@ const local = StyleSheet.create({
   selectedTab: { backgroundColor: colors.paleGreen },
   tabLabel: { fontSize: 13, color: colors.muted, fontWeight: '600' },
   selectedLabel: { color: colors.green, fontWeight: '800' },
-  schedule: { minHeight: 47, paddingVertical: 10, flexDirection: 'row', gap: 10, alignItems: 'center',
-    borderBottomWidth: 1, borderBottomColor: colors.line },
 });
