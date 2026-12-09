@@ -103,7 +103,7 @@ begin
     chore := public.chore_create(custom || jsonb_build_object('completion_mode','photo_with_approval','approvals_required', threshold), a);
     select * into strict turn from household.assignments where chore_id = (chore->>'id')::uuid;
     assert exists (select from household.due_delivery_targets(turn.first_reminder_at) where assignment_id = turn.id and kind = 'reminder');
-    perform public.chore_save_preferences(turn.chore_id, null, 15, true);
+    perform public.chore_save_preferences(turn.chore_id, null, 60, true);
     assert not exists (select from household.due_delivery_targets(turn.first_reminder_at) where assignment_id = turn.id);
     upload := gen_random_uuid();
     perform household.submit_photo(turn.id, a, upload,'/9j/2Q==');
@@ -139,7 +139,8 @@ declare
   setup_at timestamptz := '2026-12-07 10:00-07';
 begin
   select value into strict chore from jsonb_array_elements(public.chore_overview()->'chores') where value->>'id' = kitchen::text;
-  perform public.chore_update(kitchen, chore || '{"opening_mode":"at_reminder_time","default_reminder_time":"11:00"}', 0);
+  perform public.chore_update(kitchen, chore || '{"opening_mode":"at_reminder_time","default_reminder_time":"11:00"}',
+    (chore->>'revision')::integer);
   perform public.chore_save_preferences(kitchen, time '09:00', null, true);
   perform household.start(kitchen, a, setup_at);
   select * into strict turn from household.assignments where chore_id = kitchen;

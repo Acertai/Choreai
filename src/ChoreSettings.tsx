@@ -2,9 +2,10 @@ import { useRef, useState } from 'react';
 import { Text } from 'react-native';
 import { createChore, setFirstAssignee, updateChore } from './backend';
 import { configurationFromDraft, initialChoreDraft } from './chore-draft';
+import { ClockPicker, clockTime } from './ClockPicker';
 import { messageOf, type Chore, type ChoreConfiguration, type Member, type Overview } from './models';
 import { RotationOrder } from './RotationSettings';
-import { Button, Card, Choices, Field, Notice, ScreenHeader, styles } from './ui';
+import { Button, Card, Choices, Disclosure, Field, Notice, ScreenHeader, styles } from './ui';
 
 const completionOptions: { value: ChoreConfiguration['completion_mode']; label: string }[] = [
   { value: 'done', label: 'Mark done' }, { value: 'photo', label: 'Photo' },
@@ -83,6 +84,7 @@ export function ChoreSettings({ chore, startOnly, overview, close, refresh }: {
           {completionOptions.find(option => option.value === review.completion_mode)?.label}
           {review.approvals_required !== null && ` · ${review.approvals_required} ${review.approvals_required === 1 ? 'approval' : 'approvals'}`}
         </Text>
+        <Text style={styles.paragraph}>Default first reminder · {clockTime(review.default_reminder_time)}</Text>
         {chore && <Text style={styles.small}>Updated rules apply to future turns.</Text>}
       </>}
       {error ? <Notice error message={error} /> : null}
@@ -109,36 +111,40 @@ export function ChoreSettings({ chore, startOnly, overview, close, refresh }: {
           <Text style={styles.small}>Any other household member can review. Up to {overview.members.length - 1} can approve.</Text>
         </>}
       </Card>
-      <Card>
-        <Text accessibilityRole="header" style={styles.sectionTitle}>Turn timing</Text>
-        <Field label="Delay (calendar days)" keyboardType="number-pad" value={draft.delay_days}
-          onChangeText={delay_days => update({ delay_days })} />
-        <Choices label="Count delay from" prefix="" options={timingOptions} selected={draft.timing_anchor}
-          onChange={timing_anchor => update({ timing_anchor })} />
-        <Field label="Default reminder time (24-hour)" value={draft.default_reminder_time} maxLength={5} placeholder="09:00"
-          onChangeText={default_reminder_time => update({ default_reminder_time })} />
-        <Text style={styles.small}>Times use {overview.time_zone}.</Text>
-        <Choices label="Turn opens" prefix="" options={openingOptions} selected={draft.opening_mode}
-          onChange={opening_mode => update({ opening_mode })} />
-      </Card>
     </>}
-    <Card>
-      {!startOnly && <Choices label="Rotation" prefix="" options={[
-        { value: 'shared', label: 'Household lineup' }, { value: 'custom', label: 'Custom rotation' },
-      ]} selected={draft.rotation_member_ids === null ? 'shared' : 'custom'} onChange={value => {
-        update({ rotation_member_ids: value === 'shared' ? null : draft.rotation_member_ids ?? overview.members.map(m => m.id) });
-      }} />}
-      <RotationOrder members={order} onChange={!startOnly && draft.rotation_member_ids !== null ?
-        members => update({ rotation_member_ids: members.map(m => m.id) }) : undefined}
-        onRemove={!startOnly && draft.rotation_member_ids !== null ?
-          id => update({ rotation_member_ids: order.filter(m => m.id !== id).map(m => m.id) }) : undefined} />
-      {!startOnly && draft.rotation_member_ids !== null && overview.members.filter(m => !order.includes(m)).map(member => (
-        <Button key={member.id} title={`Add ${member.name}`} secondary
-          onPress={() => update({ rotation_member_ids: [...order.map(m => m.id), member.id] })} />
-      ))}
-      {chooseFirst && <Choices label="First assignee" options={order.map(m => ({ value: m.id, label: m.name }))}
-        selected={first?.id ?? ''} onChange={setFirstId} />}
-    </Card>
+    {chooseFirst && (
+      <Card>
+        <Choices label="First assignee" options={order.map(m => ({ value: m.id, label: m.name }))}
+          selected={first?.id ?? ''} onChange={setFirstId} />
+      </Card>
+    )}
+    {!startOnly && (
+      <Card>
+        <Disclosure title="Advanced">
+          <Field label="Delay (calendar days)" keyboardType="number-pad" value={draft.delay_days}
+            onChangeText={delay_days => update({ delay_days })} />
+          <Choices label="Count delay from" prefix="" options={timingOptions} selected={draft.timing_anchor}
+            onChange={timing_anchor => update({ timing_anchor })} />
+          <ClockPicker title={`Default first reminder at ${clockTime(draft.default_reminder_time)}`}
+            value={draft.default_reminder_time} onChange={default_reminder_time => update({ default_reminder_time })} />
+          <Choices label="Turn opens" prefix="" options={openingOptions} selected={draft.opening_mode}
+            onChange={opening_mode => update({ opening_mode })} />
+          <Choices label="Rotation" prefix="" options={[
+            { value: 'shared', label: 'Household lineup' }, { value: 'custom', label: 'Custom rotation' },
+          ]} selected={draft.rotation_member_ids === null ? 'shared' : 'custom'} onChange={value => {
+            update({ rotation_member_ids: value === 'shared' ? null : draft.rotation_member_ids ?? overview.members.map(m => m.id) });
+          }} />
+          {draft.rotation_member_ids !== null && <>
+            <RotationOrder members={order} onChange={members => update({ rotation_member_ids: members.map(m => m.id) })}
+              onRemove={id => update({ rotation_member_ids: order.filter(m => m.id !== id).map(m => m.id) })} />
+            {overview.members.filter(m => !order.includes(m)).map(member => (
+              <Button key={member.id} title={`Add ${member.name}`} secondary
+                onPress={() => update({ rotation_member_ids: [...order.map(m => m.id), member.id] })} />
+            ))}
+          </>}
+        </Disclosure>
+      </Card>
+    )}
     {error ? <Notice error message={error} /> : null}
     <Button title={chore && !startOnly ? 'Review changes' : 'Review setup'} onPress={preview} />
     <Button title="Cancel" secondary onPress={close} />

@@ -91,7 +91,7 @@ export async function enableReminders(memberId: string) {
   }
 }
 
-export function disableReminders(memberId: string, signal: AbortSignal) {
+export function disableReminders(memberId: string, signal?: AbortSignal) {
   return updateDevice(async () => {
     const saved = enrollment(memberId);
     if (!saved) return;

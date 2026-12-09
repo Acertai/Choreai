@@ -82,8 +82,8 @@ begin
   exception when insufficient_privilege then null;
   end;
 
-  result := public.chore_save_preferences('00000000-0000-4000-8000-000000000101', time '08:45', 15, true);
-  assert result = '{"chore_id":"00000000-0000-4000-8000-000000000101","uses_default_time":false,"preferred_time":"08:45:00","repeat_minutes":15,"muted":true}'::jsonb,
+  result := public.chore_save_preferences('00000000-0000-4000-8000-000000000101', time '08:45', 60, true);
+  assert result = '{"chore_id":"00000000-0000-4000-8000-000000000101","uses_default_time":false,"preferred_time":"08:45:00","repeat_minutes":60,"muted":true}'::jsonb,
     'preference write returns the caller''s saved setting';
   begin
     perform public.chore_save_preferences('00000000-0000-4000-8000-000000000999', time '08:45', null, false);
@@ -159,7 +159,7 @@ begin
     = array['Manav', 'Shubh', 'Drashya', 'Dhaivat'], 'the full new order persists after a stale save and seed retry';
   assert (select lineup_revision from household.settings) = 1, 'failed saves and seed retry leave the revision alone';
   assert (
-    select count(*) = 1 and bool_and(p.preferred_time = time '08:45' and p.repeat_minutes = 15 and p.muted)
+    select count(*) = 1 and bool_and(p.preferred_time = time '08:45' and p.repeat_minutes = 60 and p.muted)
     from household.preferences p join household.members m on m.user_id = p.member_id
     where m.name = 'Drashya' and p.kind = 'kitchen'
   ), 'the edited preference persists after setup is rerun';
