@@ -62,7 +62,7 @@ mock.module('@supabase/supabase-js', { exports: {
 } });
 
 const { pickProof } = await import('../src/proof.ts');
-const { submitPhoto, createChore, updateChore, setFirstAssignee, finishChore, saveReminder } = await import(backendUrl);
+const { submitPhoto, createChore, updateChore, setFirstAssignee, finishChore, saveReminder, loadHistory } = await import(backendUrl);
 hooks.deregister();
 
 test('a retry reuses the upload UUID of the selected photo and a replacement generates a new UUID', async () => {
@@ -101,5 +101,15 @@ test('chore setup, edits, reminders and completion use the saved chore and turn 
     ['chore_save_preferences', { p_chore_id: 'chore', p_preferred_time: '08:35', p_repeat_minutes: 15, p_muted: false }],
     ['chore_save_preferences', { p_chore_id: 'chore', p_preferred_time: null, p_repeat_minutes: 15, p_muted: true }],
     ['chore_finish', { p_assignment_id: 'turn' }],
+  ]);
+});
+
+test('History asks for the next page with both cursor values', async () => {
+  const start = rpcCalls.length;
+  await loadHistory(null);
+  await loadHistory({ completed_at: '2026-12-08T07:00:00Z', id: 'turn' });
+  assert.deepEqual(rpcCalls.slice(start), [
+    ['chore_history', { p_before_completed_at: null, p_before_id: null }],
+    ['chore_history', { p_before_completed_at: '2026-12-08T07:00:00Z', p_before_id: 'turn' }],
   ]);
 });

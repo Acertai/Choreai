@@ -1,7 +1,7 @@
 import 'react-native-url-polyfill/auto';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient, FunctionsHttpError, isAuthRetryableFetchError, processLock } from '@supabase/supabase-js';
-import type { Assignment, Chore, ChoreConfiguration, Lineup, Overview, ReminderPreference, Vote } from './models';
+import type { Assignment, Chore, ChoreConfiguration, HistoryCursor, Lineup, Overview, ReminderPreference, Vote } from './models';
 import type { Proof } from './proof';
 import { removeLegacySessions, sessionStorage } from './session-storage';
 
@@ -64,6 +64,15 @@ export async function loadOverview() {
   const { data, error } = await apiClient().rpc('chore_overview');
   if (error) throw error;
   return data as Overview;
+}
+
+export async function loadHistory(cursor: HistoryCursor | null) {
+  const { data, error } = await apiClient().rpc('chore_history', {
+    p_before_completed_at: cursor?.completed_at ?? null,
+    p_before_id: cursor?.id ?? null,
+  });
+  if (error) throw error;
+  return data as { items: Assignment[]; next_cursor: HistoryCursor | null };
 }
 
 export async function loadAssignment(id: string) {

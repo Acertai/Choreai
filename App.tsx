@@ -7,7 +7,7 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
-  loadOverview, restoreBackendMode, reviewAvailable, selectBackendMode, signIn, signOut, supabase, type BackendMode,
+  loadHistory, loadOverview, restoreBackendMode, reviewAvailable, selectBackendMode, signIn, signOut, supabase, type BackendMode,
 } from './src/backend';
 import { ChoreSettings } from './src/ChoreSettings';
 import { ChoreDetail } from './src/ChoreDetail';
@@ -15,7 +15,8 @@ import { ReminderSettings } from './src/ReminderSettings';
 import { RotationSettings } from './src/RotationSettings';
 import { signOutOfDevice } from './src/device-sign-out';
 import {
-  calendarDate, householdTime, messageOf, overviewWithReminder, statusOf, todayActivity, type Assignment, type Chore, type Overview, type ReminderPreference,
+  calendarDate, householdTime, mergeHistory, messageOf, overviewWithReminder, statusOf, todayActivity,
+  type Assignment, type Chore, type HistoryCursor, type Overview, type ReminderPreference,
 } from './src/models';
 import {
   disableReminders, enableReminders, remindersEnabled, syncReminderToken, watchReminderTaps,
@@ -284,6 +285,52 @@ function Settings({
   );
 }
 
+function History({ overview, open }: { overview: Overview; open: (id: string) => void }) {
+  const [items, setItems] = useState<Assignment[]>([]);
+  const [cursor, setCursor] = useState<HistoryCursor | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const request = useRef(0);
+
+  const load = useCallback(async (before: HistoryCursor | null) => {
+    const version = ++request.current;
+    setBusy(true);
+    setError('');
+    try {
+      const page = await loadHistory(before);
+      if (version !== request.current) return;
+      setItems((current) => before ? mergeHistory(current, page.items) : page.items);
+      setCursor(page.next_cursor);
+      setLoaded(true);
+    } catch (failure) {
+      if (version === request.current) setError(messageOf(failure));
+    } finally {
+      if (version === request.current) setBusy(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load(null);
+    return () => { request.current += 1; };
+  }, [load]);
+
+  return (
+    <>
+      <Brand />
+      <Text accessibilityRole="header" style={styles.display}>History</Text>
+      {items.map((assignment) => (
+        <AssignmentRow key={assignment.id} assignment={assignment} overview={overview} open={() => open(assignment.id)} />
+      ))}
+      {!loaded && !error ? <ActivityIndicator color={colors.green} accessibilityLabel="Loading history" /> : null}
+      {loaded && items.length === 0 ? <Empty icon="check-circle" title="No completed chores yet" body="Completed chore turns appear here." /> : null}
+      {error ? <Notice message={error} error /> : null}
+      {error && !loaded ? <Button title="Try again" onPress={() => load(null)} /> : null}
+      {cursor ? <Button title="Load earlier chores" onPress={() => load(cursor)} busy={busy} disabled={busy} /> : null}
+    </>
+  );
+}
+
 function Household({ userId }: { userId: string }) {
   const [overview, setOverview] = useState<Overview>();
   const [tab, setTab] = useState<Tab>('Today');
@@ -393,15 +440,8 @@ function Household({ userId }: { userId: string }) {
             {Platform.OS === 'web' && <Button title="Refresh" onPress={refresh} busy={refreshing} secondary />}
           </>
         )
-          : tab === 'History' ? (
-            <>
-              <Brand />
-              <Text accessibilityRole="header" style={styles.display}>History</Text>
-              {overview.history.length ? overview.history.map((assignment) => (
-                <AssignmentRow key={assignment.id} assignment={assignment} overview={overview} open={() => open(assignment.id)} />
-              )) : <Empty icon="check-circle" title="No completed chores yet" body="Completed chore turns appear here." />}
-            </>
-          ) : <Settings overview={overview} refresh={refresh} onReminderSaved={applyReminder} onSignOut={leaveHousehold} />}
+          : tab === 'History' ? <History key={detailVersion} overview={overview} open={open} />
+          : <Settings overview={overview} refresh={refresh} onReminderSaved={applyReminder} onSignOut={leaveHousehold} />}
       </ScrollView>
       {!assignmentId && (
         <View style={local.tabs}>

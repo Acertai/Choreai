@@ -30,7 +30,7 @@ These commands install a development build and start Metro. After the first buil
 
 Rebuild the native app after upgrading to encrypted session storage. Existing users sign in again once.
 
-In **Settings**, each chore has its own reminder controls. Use the household default or choose your own time. You can set a repeat interval or mute reminders independently for each chore. Times use `America/Phoenix`. Approval alerts are separate from reminders about your turn. Pending reviews also appear on Today.
+In **Settings**, each chore has its own reminder controls. Use the household default or choose your own time. You can set a repeat interval or mute reminders independently for each chore. Times use `America/Phoenix`. Approval alerts are separate from reminders about your turn. Pending reviews also appear on Today. **History** loads completed turns one page at a time.
 
 Follow the push setup below to verify background notifications. Android emulators need Google Play services for this test. For a final check, test camera capture and push delivery on the household’s actual phones. [Expo push setup](https://docs.expo.dev/push-notifications/push-notifications-setup/)
 

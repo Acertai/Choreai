@@ -285,8 +285,10 @@ begin
     'overview includes the signed-in viewer and full roster';
   assert jsonb_array_length(overview -> 'chores') = 2 and overview -> 'chores' -> 0 ->> 'initialized' = 'true'
     and overview -> 'chores' -> 1 ->> 'initialized' = 'false', 'overview distinguishes setup for both chores';
-  assert jsonb_array_length(overview -> 'assignments') = 1 and jsonb_array_length(overview -> 'history') = 0,
-    'overview exposes active turns separately from completed history';
+  assert jsonb_array_length(overview -> 'assignments') = 1
+    and jsonb_array_length(overview -> 'today_completions') = 0
+    and jsonb_array_length(public.chore_history() -> 'items') = 0,
+    'overview exposes active turns separately from Today completions and History';
   assert jsonb_array_length(overview -> 'preferences') = 2, 'overview includes both preferences';
   assert turn ->> 'status' = 'open' and turn -> 'actions' ->> 'can_submit_photo' = 'true',
     'the assignee can upload an open turn';

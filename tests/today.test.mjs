@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { todayActivity } from '../src/models.ts';
+import { mergeHistory, todayActivity } from '../src/models.ts';
 
 function turn(id, day, completed_at) {
   return {
@@ -11,31 +11,41 @@ function turn(id, day, completed_at) {
   };
 }
 
-test('Today includes overdue completions by household date and counts each turn once', () => {
+test('Today shows the server’s Phoenix completions and counts them independently of History', () => {
   const overdue = turn('overdue', '2026-12-05', '2026-12-07T01:00:00Z');
   const today = turn('today', '2026-12-06', '2026-12-06T17:00:00Z');
   const open = turn('open', '2026-12-05', null);
-  const yesterday = turn('yesterday', '2026-12-05', '2026-12-06T06:59:59Z');
 
   const result = todayActivity({
     today: '2026-12-06', time_zone: 'America/Phoenix',
-    assignments: [open, today], history: [overdue, today, yesterday],
+    assignments: [open], today_completions: [overdue, today], today_completed_count: 2,
     member: { id: 'member', name: 'Member', is_admin: true }, members: [], chores: [],
   });
 
-  assert.deepEqual(result.assignments.map(({ id }) => id), ['open', 'today', 'overdue']);
+  assert.deepEqual(result.assignments.map(({ id }) => id), ['open', 'overdue', 'today']);
   assert.equal(result.completedCount, 2);
+  assert.equal(todayActivity({
+    ...result, assignments: [], today_completions: [today], today_completed_count: 53,
+    today: '2026-12-06', time_zone: 'America/Phoenix',
+    member: { id: 'member', name: 'Member', is_admin: true }, members: [], chores: [],
+  }).completedCount, 53);
 });
 
-test('Today counts all 50 completions returned from the current day', () => {
-  const history = Array.from({ length: 50 }, (_, i) => turn(String(i), '2026-12-05', '2026-12-06T17:00:00Z'));
+test('Today lists every completion returned for the household day', () => {
+  const today_completions = Array.from({ length: 50 }, (_, i) => turn(String(i), '2026-12-05', '2026-12-06T17:00:00Z'));
 
   const result = todayActivity({
     today: '2026-12-06', time_zone: 'America/Phoenix',
-    assignments: [], history,
+    assignments: [], today_completions, today_completed_count: 50,
     member: { id: 'member', name: 'Member', is_admin: true }, members: [], chores: [],
   });
 
   assert.equal(result.completedCount, 50);
   assert.equal(result.assignments.length, 50);
+});
+
+test('a History page appends unseen turns and keeps the first page in place', () => {
+  const first = [turn('a', '2026-12-06', '2026-12-07T02:00:00Z'), turn('b', '2026-12-06', '2026-12-07T02:00:00Z')];
+  const page = [first[1], turn('c', '2026-12-05', '2026-12-06T02:00:00Z')];
+  assert.deepEqual(mergeHistory(first, page).map(({ id }) => id), ['a', 'b', 'c']);
 });

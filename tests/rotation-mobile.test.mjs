@@ -42,7 +42,7 @@ test('Today surfaces an outstanding peer review and counts only actual Phoenix c
   };
   const overview = {
     today, time_zone: 'America/Phoenix', member: { id: 'reviewer' },
-    assignments: [pendingKitchen], history: [completedTrash],
+    assignments: [pendingKitchen], today_completions: [completedTrash], today_completed_count: 1,
   };
   assert.deepEqual(todayActivity(overview).pendingReviews.map(({ id }) => id), ['kitchen']);
   assert.equal(todayActivity(overview).completedCount, 1);
