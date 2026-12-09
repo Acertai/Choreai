@@ -1,21 +1,35 @@
 export type Member = { id: string; name: string; position: number; is_admin: boolean };
-export type ChoreKind = 'kitchen' | 'trash';
+export type ChoreRules = {
+  title: string;
+  instructions: string;
+  checklist: string[];
+  completion_mode: 'done' | 'photo' | 'done_or_photo' | 'photo_with_approval';
+  approvals_required: number | null;
+  timing_anchor: 'scheduled_date' | 'completion_date';
+  delay_days: number;
+  opening_mode: 'at_handoff' | 'on_reminder_day' | 'at_reminder_time';
+  default_reminder_time: string;
+};
+export type ChoreConfiguration = ChoreRules & { rotation_member_ids: string[] | null };
+export type Chore = ChoreConfiguration & { id: string; revision: number; initialized: boolean };
 export type Vote = 'approve' | 'reject';
 
 export const reminderIntervals = [5, 15, 30, 60, 120, 240] as const;
 
 export type ReminderPreference = {
-  kind: ChoreKind;
+  chore_id: string;
+  uses_default_time: boolean;
   preferred_time: string;
   repeat_minutes: number | null;
   muted: boolean;
 };
 
-export type Assignment = {
+export type Assignment = ChoreRules & {
   id: string;
-  kind: ChoreKind;
+  chore_id: string;
   day: string;
-  title: string;
+  assigned_at: string;
+  opens_at: string;
   assignee_id: string;
   assignee_name: string;
   status: 'scheduled' | 'open' | 'awaiting_approval' | 'needs_photo' | 'complete';
@@ -34,7 +48,7 @@ export type Assignment = {
     rejections: number;
     viewer_vote: Vote | null;
   } | null;
-  actions: { can_submit_photo: boolean; can_vote: boolean; can_finish_trash: boolean };
+  actions: { can_submit_photo: boolean; can_vote: boolean; can_mark_done: boolean };
 };
 
 export type Lineup = {
@@ -48,14 +62,14 @@ export type Overview = Lineup & {
   member: Member;
   assignments: Assignment[];
   history: Assignment[];
-  chores: { kind: ChoreKind; title: string; initialized: boolean }[];
+  chores: Chore[];
   preferences: ReminderPreference[];
 };
 
 export type ProofPhoto = { proofId: string; uri: string };
 
 export function reviewProofId(assignment: Assignment) {
-  return assignment.kind === 'kitchen' && assignment.actions.can_vote ? assignment.proof?.id ?? null : null;
+  return assignment.actions.can_vote ? assignment.proof?.id ?? null : null;
 }
 
 export function currentPhoto(assignment: Assignment, photo: ProofPhoto | null) {
@@ -72,7 +86,7 @@ export function photoExpiryWindow(assignment: Assignment, requestedAt: number, r
 export function overviewWithReminder(overview: Overview, saved: ReminderPreference): Overview {
   return {
     ...overview,
-    preferences: overview.preferences.map((preference) => preference.kind === saved.kind ? saved : preference),
+    preferences: overview.preferences.map((preference) => preference.chore_id === saved.chore_id ? saved : preference),
   };
 }
 
@@ -131,7 +145,7 @@ export function statusOf(assignment: Assignment, today: string) {
     case 'awaiting_approval': return 'Awaiting approval';
     case 'needs_photo': return 'New photo needed';
     case 'scheduled': return 'Scheduled';
-    case 'open': return assignment.kind === 'kitchen' && assignment.day < today ? 'Overdue' : 'Open';
+    case 'open': return assignment.timing_anchor === 'scheduled_date' && assignment.day < today ? 'Overdue' : 'Open';
   }
 }
 

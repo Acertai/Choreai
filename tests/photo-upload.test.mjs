@@ -27,6 +27,7 @@ function nativeMock(name, exports) {
 
 let selection = 0;
 const sentBodies = [];
+const rpcCalls = [];
 nativeMock('expo-crypto', { randomUUID });
 nativeMock('expo-image-picker', {
   launchImageLibraryAsync: async () => ({
@@ -50,6 +51,7 @@ mock.module('@supabase/supabase-js', { exports: {
   isAuthRetryableFetchError: () => false,
   processLock: {},
   createClient: () => ({
+    rpc: async (name, args) => { rpcCalls.push([name, args]); return { data: { id: 'chore' } }; },
     functions: { invoke: async (name, { body }) => {
       assert.equal(name, 'submit-photo');
       sentBodies.push(body);
@@ -60,7 +62,7 @@ mock.module('@supabase/supabase-js', { exports: {
 } });
 
 const { pickProof } = await import('../src/proof.ts');
-const { submitPhoto } = await import(backendUrl);
+const { submitPhoto, createChore, updateChore, setFirstAssignee, finishChore, saveReminder } = await import(backendUrl);
 hooks.deregister();
 
 test('a retry reuses the upload UUID of the selected photo and a replacement generates a new UUID', async () => {
@@ -76,4 +78,28 @@ test('a retry reuses the upload UUID of the selected photo and a replacement gen
   assert.deepEqual(sentBodies[1], sentBodies[0]);
   assert.notEqual(sentBodies[2].uploadId, first.uploadId);
   assert.equal(sentBodies[2].uploadId, replacement.uploadId);
+});
+
+
+test('chore setup, edits, reminders and completion use the saved chore and turn IDs', async () => {
+  const settings = {
+    title: 'Water the herbs', instructions: 'Water each pot.', checklist: ['Basil', 'Mint'],
+    completion_mode: 'photo_with_approval', approvals_required: 1, timing_anchor: 'scheduled_date',
+    delay_days: 1, opening_mode: 'at_handoff', default_reminder_time: '09:00', rotation_member_ids: ['c', 'a'],
+  };
+  await createChore(settings, 'a');
+  await updateChore('chore', settings, 3);
+  await setFirstAssignee('seeded-chore', 'b');
+  const preference = { chore_id: 'chore', preferred_time: '08:35', repeat_minutes: 15, muted: false };
+  await saveReminder({ ...preference, uses_default_time: false });
+  await saveReminder({ ...preference, uses_default_time: true, muted: true });
+  await finishChore('turn');
+  assert.deepEqual(rpcCalls, [
+    ['chore_create', { p_settings: settings, p_first_member_id: 'a' }],
+    ['chore_update', { p_chore_id: 'chore', p_settings: settings, p_expected_revision: 3 }],
+    ['chore_start', { p_chore_id: 'seeded-chore', p_first_member_id: 'b' }],
+    ['chore_save_preferences', { p_chore_id: 'chore', p_preferred_time: '08:35', p_repeat_minutes: 15, p_muted: false }],
+    ['chore_save_preferences', { p_chore_id: 'chore', p_preferred_time: null, p_repeat_minutes: 15, p_muted: true }],
+    ['chore_finish', { p_assignment_id: 'turn' }],
+  ]);
 });

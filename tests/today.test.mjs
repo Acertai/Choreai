@@ -7,6 +7,7 @@ function turn(id, day, completed_at) {
     id, day, completed_at, title: 'Kitchen', instructions: '',
     assignee_id: 'member', assignee_name: 'Member', first_reminder_at: '2026-12-06T16:00:00Z',
     photo_available: false, photo_expires_at: null,
+    actions: { can_vote: false, can_submit_photo: false, can_mark_done: false },
   };
 }
 

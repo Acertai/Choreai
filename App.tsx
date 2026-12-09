@@ -9,12 +9,13 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
   loadOverview, restoreBackendMode, reviewAvailable, selectBackendMode, signIn, signOut, supabase, type BackendMode,
 } from './src/backend';
+import { ChoreSettings } from './src/ChoreSettings';
 import { ChoreDetail } from './src/ChoreDetail';
 import { ReminderSettings } from './src/ReminderSettings';
 import { RotationSettings } from './src/RotationSettings';
 import { signOutOfDevice } from './src/device-sign-out';
 import {
-  calendarDate, householdTime, messageOf, overviewWithReminder, statusOf, todayActivity, type Assignment, type Overview, type ReminderPreference,
+  calendarDate, householdTime, messageOf, overviewWithReminder, statusOf, todayActivity, type Assignment, type Chore, type Overview, type ReminderPreference,
 } from './src/models';
 import {
   disableReminders, enableReminders, remindersEnabled, syncReminderToken, watchReminderTaps,
@@ -124,7 +125,7 @@ function AssignmentRow({ assignment, overview, open }: { assignment: Assignment;
 function Today({ overview, open }: { overview: Overview; open: (id: string) => void }) {
   const { assignments, completedCount, pendingReviews } = todayActivity(overview);
   const mine = assignments.filter((chore) => chore.assignee_id === overview.member.id && !chore.completed_at);
-  const myOpenCount = mine.filter(({ actions }) => actions.can_submit_photo || actions.can_finish_trash).length;
+  const myOpenCount = mine.filter(({ actions }) => actions.can_submit_photo || actions.can_mark_done).length;
   const household = assignments.filter((chore) =>
     (chore.assignee_id !== overview.member.id || !!chore.completed_at) && !pendingReviews.includes(chore),
   );
@@ -138,7 +139,7 @@ function Today({ overview, open }: { overview: Overview; open: (id: string) => v
       </View>
       <View style={local.hero}>
         <View style={local.heroIcon}><Icon name="clipboard" size={23} color={colors.gold} /></View>
-        <Text style={local.heroTitle}>{myOpenCount ? `You have ${myOpenCount} open ${myOpenCount === 1 ? 'chore' : 'chores'}` : pendingReviews.length ? 'A Kitchen photo needs review' : 'You’re all caught up'}</Text>
+        <Text style={local.heroTitle}>{myOpenCount ? `You have ${myOpenCount} open ${myOpenCount === 1 ? 'chore' : 'chores'}` : pendingReviews.length ? (pendingReviews.length === 1 ? `Review ${pendingReviews[0].title}` : `${pendingReviews.length} photos need review`) : 'You’re all caught up'}</Text>
         <Text style={local.heroSubtitle}>{`${completedCount} completed by the household today`}</Text>
       </View>
       {pendingReviews.length > 0 && (
@@ -171,6 +172,7 @@ function Settings({
   overview: Overview; refresh: () => Promise<void>; onReminderSaved: (saved: ReminderPreference) => void;
   onSignOut: () => Promise<void>;
 }) {
+  const [editor, setEditor] = useState<{ chore?: Chore; startOnly?: boolean } | null>(null);
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [busy, setBusy] = useState<'reminders' | 'signout' | null>(null);
   const [denied, setDenied] = useState(false);
@@ -216,6 +218,12 @@ function Settings({
     }
   }
 
+  if (editor && overview.member.is_admin) {
+    const chore = editor.chore ? overview.chores.find((item) => item.id === editor.chore?.id) ?? editor.chore : undefined;
+    return <ChoreSettings chore={chore} startOnly={editor.startOnly} overview={overview}
+      close={() => setEditor(null)} refresh={refresh} />;
+  }
+
   return (
     <>
       <Brand />
@@ -230,8 +238,26 @@ function Settings({
         </View>
       </Card>
       <Card>
+        <Text accessibilityRole="header" style={styles.sectionTitle}>Household chores</Text>
+        {overview.member.is_admin && <Button title="New chore" icon="plus" onPress={() => setEditor({})} />}
+        {overview.chores.map(chore => {
+          const current = overview.assignments.find(turn => turn.chore_id === chore.id && !turn.completed_at);
+          return <View key={chore.id} style={styles.stack}>
+            <View>
+              <Text style={styles.cardTitle}>{chore.title}</Text>
+              <Text style={styles.small}>{current ? `Assigned to ${current.assignee_name}` :
+                chore.initialized ? 'Rotation started' : 'First assignee needed'}</Text>
+            </View>
+            {overview.member.is_admin && <>
+              <Button title={`Edit ${chore.title}`} secondary onPress={() => setEditor({ chore })} />
+              {!chore.initialized && <Button title={`Start ${chore.title}`} onPress={() => setEditor({ chore, startOnly: true })} />}
+            </>}
+          </View>;
+        })}
+      </Card>
+      <Card>
         <Text accessibilityRole="header" style={styles.sectionTitle}>Reminders</Text>
-        <Text style={styles.paragraph}>Reminder times use {overview.time_zone}. Kitchen review alerts use this phone’s notification permission. Muting a chore leaves review alerts on. Review requests also appear on Today.</Text>
+        <Text style={styles.paragraph}>Reminder times use {overview.time_zone}. Photo review alerts use this phone’s notification permission. Muting a chore leaves review alerts on. Review requests also appear on Today.</Text>
         {enabled ? <Notice message="Reminders are enabled on this phone." /> : (
           <Button title="Enable reminders" icon="bell" onPress={enable}
             disabled={busy === 'signout' || enabled === null && !error} busy={busy === 'reminders'} />
@@ -243,8 +269,8 @@ function Settings({
         }} secondary />}
       </Card>
       {overview.chores.map((chore) => {
-        const preference = overview.preferences.find(({ kind }) => kind === chore.kind);
-        return preference ? <ReminderSettings key={chore.kind} title={chore.title} preference={preference} onSaved={onReminderSaved} /> : null;
+        const preference = overview.preferences.find(({ chore_id }) => chore_id === chore.id);
+        return preference ? <ReminderSettings key={chore.id} title={chore.title} defaultTime={chore.default_reminder_time} preference={preference} onSaved={onReminderSaved} /> : null;
       })}
       <RotationSettings overview={overview} refresh={refresh} />
       <Card>
@@ -373,7 +399,7 @@ function Household({ userId }: { userId: string }) {
               <Text accessibilityRole="header" style={styles.display}>History</Text>
               {overview.history.length ? overview.history.map((assignment) => (
                 <AssignmentRow key={assignment.id} assignment={assignment} overview={overview} open={() => open(assignment.id)} />
-              )) : <Empty icon="check-circle" title="No completed chores yet" body="Completed Kitchen and Trash turns appear here." />}
+              )) : <Empty icon="check-circle" title="No completed chores yet" body="Completed chore turns appear here." />}
             </>
           ) : <Settings overview={overview} refresh={refresh} onReminderSaved={applyReminder} onSignOut={leaveHousehold} />}
       </ScrollView>

@@ -1,12 +1,12 @@
 import { useRef, useState } from 'react';
-import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { Switch, Text, View } from 'react-native';
 import { saveReminder } from './backend';
 import { messageOf, reminderIntervalLabel, reminderIntervals, type ReminderPreference } from './models';
-import { Button, Card, Field, Notice, colors, styles } from './ui';
+import { Button, Card, Choices, Field, Notice, styles } from './ui';
 
 export function ReminderSettings({
-  title, preference, onSaved,
-}: { title: string; preference: ReminderPreference; onSaved: (saved: ReminderPreference) => void }) {
+  title, defaultTime, preference, onSaved,
+}: { title: string; defaultTime: string; preference: ReminderPreference; onSaved: (saved: ReminderPreference) => void }) {
   const [draft, setDraft] = useState<ReminderPreference | null>(null);
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
@@ -21,7 +21,7 @@ export function ReminderSettings({
   async function save() {
     if (saving.current || !draft) return;
     const preferredTime = draft.preferred_time.trim().slice(0, 5);
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(preferredTime)) {
+    if (!draft.uses_default_time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(preferredTime)) {
       setError('Enter a time from 00:00 to 23:59.');
       return;
     }
@@ -43,24 +43,16 @@ export function ReminderSettings({
   return (
     <Card>
       <Text accessibilityRole="header" style={styles.sectionTitle}>{title} reminders</Text>
-      <Field label={`${title} time (24-hour)`} value={current.preferred_time.slice(0, 5)} maxLength={5}
-        onChangeText={(preferred_time) => update({ preferred_time })} editable={!busy} placeholder="09:00" />
-      <View style={styles.stack}>
-        <Text style={styles.label}>Repeat while action is needed</Text>
-        <View accessibilityRole="radiogroup" style={local.options}>
-          {[null, ...reminderIntervals].map((minutes) => {
-            const checked = current.repeat_minutes === minutes;
-            const label = reminderIntervalLabel(minutes);
-            return (
-              <Pressable key={label} accessibilityRole="radio" accessibilityLabel={`${title} ${label}`}
-                accessibilityState={{ checked, disabled: busy }} disabled={busy} onPress={() => update({ repeat_minutes: minutes })}
-                style={[local.option, checked && local.selected]}>
-                <Text style={styles.label}>{label}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
+      <View style={styles.row}>
+        <Text style={[styles.label, styles.grow]}>Use default time ({defaultTime.slice(0, 5)})</Text>
+        <Switch accessibilityLabel={`Use default time for ${title}`} value={current.uses_default_time} disabled={busy}
+          onValueChange={(uses_default_time) => update({ uses_default_time, preferred_time: defaultTime })} />
       </View>
+      {!current.uses_default_time && <Field label={`${title} time (24-hour)`} value={current.preferred_time.slice(0, 5)} maxLength={5}
+        onChangeText={(preferred_time) => update({ preferred_time })} editable={!busy} placeholder="09:00" />}
+      <Choices label="Repeat while action is needed" prefix={title}
+        options={[null, ...reminderIntervals].map(value => ({ value, label: reminderIntervalLabel(value) }))}
+        selected={current.repeat_minutes} onChange={repeat_minutes => update({ repeat_minutes })} disabled={busy} />
       <View style={styles.row}>
         <Text style={[styles.label, styles.grow]}>Mute {title} reminders</Text>
         <Switch accessibilityLabel={`Mute ${title} reminders`} value={current.muted}
@@ -71,9 +63,3 @@ export function ReminderSettings({
     </Card>
   );
 }
-
-const local = StyleSheet.create({
-  options: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  option: { borderColor: colors.line, borderWidth: 1, borderRadius: 13, padding: 11, minHeight: 44 },
-  selected: { backgroundColor: colors.paleGreen, borderColor: colors.green },
-});

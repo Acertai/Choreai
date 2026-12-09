@@ -118,3 +118,29 @@ export const styles = StyleSheet.create({
   screenHeader: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   screenHeaderTitle: { flex: 1, fontSize: 17, fontWeight: '700', color: colors.ink },
 });
+
+export function Choices<T extends string | number | null>({ label, options, selected, onChange, disabled = false, prefix = label }: {
+  label: string; options: { value: T; label: string }[]; selected: T; onChange: (value: T) => void;
+  disabled?: boolean; prefix?: string;
+}) {
+  return (
+    <View style={styles.stack}>
+      <Text style={styles.label}>{label}</Text>
+      <View accessibilityRole="radiogroup" accessibilityLabel={label} style={choiceStyles.options}>
+        {options.map(option => (
+          <Pressable key={String(option.value)} accessibilityRole="radio" accessibilityLabel={`${prefix} ${option.label}`.trim()}
+            accessibilityState={{ checked: option.value === selected, disabled }} disabled={disabled}
+            onPress={() => onChange(option.value)} style={[choiceStyles.option, option.value === selected && choiceStyles.selected]}>
+            <Text style={styles.label}>{option.label}</Text>
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+const choiceStyles = StyleSheet.create({
+  options: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  option: { borderColor: colors.line, borderWidth: 1, borderRadius: 13, padding: 11, minHeight: 44 },
+  selected: { backgroundColor: colors.paleGreen, borderColor: colors.green },
+});

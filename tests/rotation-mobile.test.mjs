@@ -5,25 +5,25 @@ import { currentPhoto, overviewWithReminder, photoExpiryWindow, reviewProofId, s
 const today = '2026-12-07';
 
 test('assignment labels follow server state before interpreting a late Kitchen date', () => {
-  const oldKitchen = { kind: 'kitchen', day: '2026-12-05' };
+  const oldKitchen = { timing_anchor: 'scheduled_date', day: '2026-12-05' };
   assert.equal(statusOf({ ...oldKitchen, status: 'awaiting_approval' }, today), 'Awaiting approval');
   assert.equal(statusOf({ ...oldKitchen, status: 'needs_photo' }, today), 'New photo needed');
   assert.equal(statusOf({ ...oldKitchen, status: 'open' }, today), 'Overdue');
   assert.equal(statusOf({ ...oldKitchen, status: 'scheduled' }, today), 'Scheduled');
   assert.equal(statusOf({ ...oldKitchen, status: 'complete' }, today), 'Done');
-  assert.equal(statusOf({ ...oldKitchen, kind: 'trash', status: 'open' }, today), 'Open');
+  assert.equal(statusOf({ ...oldKitchen, timing_anchor: 'completion_date', status: 'open' }, today), 'Open');
 });
 
-test('a vote and the visible image belong to the currently eligible Kitchen submission', () => {
+test('a vote and the visible image belong to the currently eligible submission, including outside a custom rotation', () => {
   const proof = { id: 'first-upload', viewer_vote: null };
-  const review = { kind: 'kitchen', status: 'awaiting_approval', proof, photo_available: true, actions: { can_vote: true } };
+  const review = { timing_anchor: 'scheduled_date', status: 'awaiting_approval', proof, photo_available: true, actions: { can_vote: true } };
   const photo = { proofId: proof.id, uri: 'data:image/jpeg;base64,first' };
   assert.equal(reviewProofId(review), 'first-upload');
   assert.equal(currentPhoto(review, photo), photo.uri);
 
   const voted = { ...review, actions: { can_vote: false }, proof: { ...proof, viewer_vote: 'reject' } };
   assert.equal(reviewProofId(voted), null);
-  assert.equal(reviewProofId({ ...review, kind: 'trash' }), null);
+  assert.equal(reviewProofId({ ...review, timing_anchor: 'completion_date' }), 'first-upload');
   assert.equal(currentPhoto({ ...review, photo_available: false }, photo), null);
 
   const replacement = { ...review, proof: { id: 'new-upload', viewer_vote: null } };
@@ -33,11 +33,11 @@ test('a vote and the visible image belong to the currently eligible Kitchen subm
 
 test('Today surfaces an outstanding peer review and counts only actual Phoenix completions', () => {
   const pendingKitchen = {
-    id: 'kitchen', kind: 'kitchen', day: '2026-12-06', status: 'awaiting_approval',
+    id: 'kitchen', timing_anchor: 'scheduled_date', day: '2026-12-06', status: 'awaiting_approval',
     assignee_id: 'cook', completed_at: null, proof: { id: 'proof' }, actions: { can_vote: true },
   };
   const completedTrash = {
-    id: 'trash', kind: 'trash', day: '2026-12-02', status: 'complete',
+    id: 'trash', timing_anchor: 'completion_date', day: '2026-12-02', status: 'complete',
     assignee_id: 'other', completed_at: '2026-12-08T06:59:59Z',
   };
   const overview = {
@@ -59,8 +59,8 @@ test('photo expiry uses the elapsed time from the assignment request despite a s
 });
 
 test('a saved reminder replaces a newer snapshot’s copy of the old preference', () => {
-  const kitchen = { kind: 'kitchen', preferred_time: '07:00:00', repeat_minutes: null, muted: false };
-  const trash = { kind: 'trash', preferred_time: '09:00:00', repeat_minutes: null, muted: false };
+  const kitchen = { chore_id: 'aa', uses_default_time: false, preferred_time: '07:00:00', repeat_minutes: null, muted: false };
+  const trash = { chore_id: 'bb', uses_default_time: true, preferred_time: '09:00:00', repeat_minutes: null, muted: false };
   const refreshed = { preferences: [{ ...kitchen }, trash] };
   const saved = { ...kitchen, preferred_time: '07:30:00', repeat_minutes: 30, muted: true };
   assert.deepEqual(overviewWithReminder(refreshed, saved).preferences, [saved, trash]);

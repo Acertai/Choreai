@@ -1,7 +1,7 @@
 import 'react-native-url-polyfill/auto';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient, FunctionsHttpError, isAuthRetryableFetchError, processLock } from '@supabase/supabase-js';
-import type { Assignment, ChoreKind, Lineup, Overview, ReminderPreference, Vote } from './models';
+import type { Assignment, Chore, ChoreConfiguration, Lineup, Overview, ReminderPreference, Vote } from './models';
 import type { Proof } from './proof';
 import { removeLegacySessions, sessionStorage } from './session-storage';
 
@@ -81,15 +81,29 @@ export async function saveLineup(memberIds: string[], expectedRevision: number) 
   return data as Lineup;
 }
 
-export async function setFirstAssignee(kind: ChoreKind, memberId: string) {
-  const { error } = await apiClient().rpc('chore_set_first_assignee', { p_kind: kind, p_member_id: memberId });
+export async function createChore(settings: ChoreConfiguration, firstMemberId: string) {
+  const { data, error } = await apiClient().rpc('chore_create', { p_settings: settings, p_first_member_id: firstMemberId });
+  if (error) throw error;
+  return data as Chore;
+}
+
+export async function updateChore(id: string, settings: ChoreConfiguration, expectedRevision: number) {
+  const { data, error } = await apiClient().rpc('chore_update', {
+    p_chore_id: id, p_settings: settings, p_expected_revision: expectedRevision,
+  });
+  if (error) throw error;
+  return data as Chore;
+}
+
+export async function setFirstAssignee(id: string, memberId: string) {
+  const { error } = await apiClient().rpc('chore_start', { p_chore_id: id, p_first_member_id: memberId });
   if (error) throw error;
 }
 
 export async function saveReminder(preference: ReminderPreference) {
   const { data, error } = await apiClient().rpc('chore_save_preferences', {
-    p_kind: preference.kind,
-    p_preferred_time: preference.preferred_time,
+    p_chore_id: preference.chore_id,
+    p_preferred_time: preference.uses_default_time ? null : preference.preferred_time,
     p_repeat_minutes: preference.repeat_minutes,
     p_muted: preference.muted,
   });
@@ -97,8 +111,8 @@ export async function saveReminder(preference: ReminderPreference) {
   return data as ReminderPreference;
 }
 
-export async function finishTrash(assignmentId: string) {
-  const { error } = await apiClient().rpc('chore_finish_trash', { p_assignment_id: assignmentId });
+export async function finishChore(assignmentId: string) {
+  const { error } = await apiClient().rpc('chore_finish', { p_assignment_id: assignmentId });
   if (error) throw error;
 }
 

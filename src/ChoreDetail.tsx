@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, StyleSheet, Text, View } from 'react-native';
-import { finishTrash, loadAssignment, loadPhoto, submitPhoto, voteOnProof } from './backend';
+import { finishChore, loadAssignment, loadPhoto, submitPhoto, voteOnProof } from './backend';
 import {
   calendarDate, currentPhoto, householdTime, messageOf, photoExpiryWindow, reviewProofId, statusOf,
   type Assignment, type ProofPhoto, type Vote,
@@ -111,7 +111,7 @@ export function ChoreDetail({
     );
   }
 
-  const kitchen = assignment.kind === 'kitchen';
+  const needsApproval = assignment.completion_mode === 'photo_with_approval';
   const mine = assignment.assignee_id === memberId;
   const status = statusOf(assignment, today);
   const scheduled = assignment.status === 'scheduled';
@@ -170,11 +170,11 @@ export function ChoreDetail({
             <Text style={styles.paragraph}>{mine ? 'Assigned to you' : 'Assigned to ' + assignment.assignee_name}</Text>
           </View>
         </View>
-        {scheduled && <Text style={styles.paragraph}>This turn opens on its scheduled date.</Text>}
-        {awaitingReview && <Text style={styles.paragraph}>Two roommate approvals complete this turn. Cleanup reminders pause during review.</Text>}
+        {scheduled && <Text style={styles.paragraph}>This turn opens {householdTime(assignment.opens_at, timeZone, true)}.</Text>}
+        {awaitingReview && <Text style={styles.paragraph}>{assignment.approvals_required} {assignment.approvals_required === 1 ? 'approval completes' : 'approvals complete'} this turn. Reminders pause during review.</Text>}
         {needsPhoto && (
           <Text style={styles.paragraph}>
-            {assignment.proof?.state === 'expired' ? 'The previous photo expired during review.' : 'Two roommates rejected the previous photo.'}{' '}
+            {assignment.proof?.state === 'expired' ? 'The previous photo expired during review.' : 'The previous photo did not receive enough approvals.'}{' '}
             {mine ? 'Submit a new photo for review.' : 'A replacement photo is needed.'}
           </Text>
         )}
@@ -183,23 +183,29 @@ export function ChoreDetail({
         )}
         {assignment.completed_at && <Text style={styles.small}>Completed {householdTime(assignment.completed_at, timeZone, true)}</Text>}
       </Card>
-      {assignment.actions.can_finish_trash && (
+      {(assignment.instructions || assignment.checklist.length > 0) ? (
         <Card>
-          <Text style={styles.sectionTitle}>Take out the trash</Text>
-          <Text style={styles.paragraph}>Take the bag out and put a fresh liner in the bin. You can mark it done or add a photo.</Text>
-          <Button title="I threw the trash out" icon="check" busy={busy === 'done'} disabled={busy !== null}
-            onPress={() => run('done', () => finishTrash(assignmentId), true)} />
+          {assignment.instructions ? <>
+            <Text accessibilityRole="header" style={styles.cardTitle}>Instructions</Text>
+            <Text style={styles.paragraph}>{assignment.instructions}</Text>
+          </> : null}
+          {assignment.checklist.length > 0 && <>
+            <Text accessibilityRole="header" style={styles.cardTitle}>Checklist</Text>
+            {assignment.checklist.map((item, index) => <Text key={index} style={styles.paragraph}>• {item}</Text>)}
+          </>}
         </Card>
-      )}
+      ) : null}
+      {assignment.actions.can_mark_done && <Button title="Mark done" icon="check" busy={busy === 'done'}
+        disabled={busy !== null} onPress={() => run('done', () => finishChore(assignmentId), true)} />}
       {assignment.actions.can_submit_photo && (
         <Card>
-          <Text style={styles.sectionTitle}>{kitchen ? needsPhoto ? 'Replacement photo' : 'Kitchen photo' : 'Optional photo'}</Text>
+          <Text style={styles.sectionTitle}>{needsPhoto ? 'Replacement photo' : assignment.actions.can_mark_done ? 'Optional photo' : 'Proof photo'}</Text>
           {selected && <Image source={{ uri: selected.uri }} style={local.photo} resizeMode="contain" accessibilityLabel="Selected proof photo" />}
           <Button title={selected ? 'Retake photo' : 'Take photo'} icon="camera" secondary
             onPress={() => choose(true)} busy={busy === 'camera'} disabled={busy !== null} />
           <Button title="Choose from library" icon="image" secondary onPress={() => choose(false)}
             busy={busy === 'library'} disabled={busy !== null} />
-          {selected && <Button title={kitchen ? 'Submit for review' : 'Submit photo and finish'} icon="upload" onPress={upload}
+          {selected && <Button title={needsApproval ? 'Submit for review' : 'Submit photo and finish'} icon="upload" onPress={upload}
             busy={busy === 'upload'} disabled={busy !== null} />}
         </Card>
       )}
@@ -213,7 +219,7 @@ export function ChoreDetail({
               <Text style={styles.small}>Available until {householdTime(expiresAt, timeZone, true)}</Text>
             </>
           ) : <Text style={styles.paragraph}>The photo has expired.</Text>}
-          {kitchen && assignment.proof && (
+          {needsApproval && assignment.proof && (
             <Text style={styles.small}>
               {assignment.proof.approvals} approved · {assignment.proof.rejections} rejected
               {assignment.proof.viewer_vote ? (assignment.proof.viewer_vote === 'approve' ? ' · You approved' : ' · You rejected') : ''}
@@ -221,8 +227,6 @@ export function ChoreDetail({
           )}
           {voteProofId && showStoredPhoto && (
             <>
-              <Text accessibilityRole="header" style={styles.cardTitle}>Review checklist</Text>
-              <Text style={styles.paragraph}>{'• Dishes are put away or loaded into the dishwasher\n• The sink is clear\n• The counters are wiped'}</Text>
               <Button title="Approve" icon="check" onPress={() => vote('approve')} busy={busy === 'approve'} disabled={busy !== null} />
               <Button title="Reject" icon="x" secondary onPress={() => vote('reject')} busy={busy === 'reject'} disabled={busy !== null} />
             </>
