@@ -104,6 +104,11 @@ export async function updateChore(id: string, settings: ChoreConfiguration, expe
   return data as Chore;
 }
 
+export async function archiveChore(id: string, expectedRevision: number) {
+  const { error } = await apiClient().rpc('chore_archive', { p_chore_id: id, p_expected_revision: expectedRevision });
+  if (error) throw error;
+}
+
 export async function setFirstAssignee(id: string, memberId: string) {
   const { error } = await apiClient().rpc('chore_start', { p_chore_id: id, p_first_member_id: memberId });
   if (error) throw error;

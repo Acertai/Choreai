@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Text } from 'react-native';
-import { createChore, setFirstAssignee, updateChore } from './backend';
+import { archiveChore, createChore, setFirstAssignee, updateChore } from './backend';
 import { configurationFromDraft, initialChoreDraft } from './chore-draft';
 import { ClockPicker, clockTime } from './ClockPicker';
 import { messageOf, type Chore, type ChoreConfiguration, type Member, type Overview } from './models';
@@ -30,6 +30,7 @@ export function ChoreSettings({ chore, startOnly, overview, close, refresh }: {
   const [draft, setDraft] = useState(() => initialChoreDraft(chore));
   const [firstId, setFirstId] = useState('');
   const [busy, setBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState('');
   const saving = useRef(false);
   const order = rotationMembers(draft.rotation_member_ids, overview.members);
@@ -65,6 +66,35 @@ export function ChoreSettings({ chore, startOnly, overview, close, refresh }: {
       setBusy(false);
     }
   }
+
+  async function remove() {
+    if (!chore || saving.current) return;
+    saving.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      await archiveChore(chore.id, chore.revision);
+      await refresh();
+      close();
+    } catch (failure) {
+      setError(messageOf(failure));
+      await refresh();
+    } finally {
+      saving.current = false;
+      setBusy(false);
+    }
+  }
+
+  if (confirmDelete && chore) return <>
+    <ScreenHeader title="Delete chore" onBack={() => { if (!busy) setConfirmDelete(false); }} />
+    <Card>
+      <Text style={styles.cardTitle}>Delete {chore.title}?</Text>
+      <Text style={styles.paragraph}>This removes the chore from everyone’s schedule and stops its reminders. Completed entries stay in History.</Text>
+      {error && <Notice error message={error} />}
+      <Button title="Delete chore" onPress={remove} busy={busy} />
+      <Button title="Keep chore" secondary disabled={busy} onPress={() => { setError(''); setConfirmDelete(false); }} />
+    </Card>
+  </>;
 
   return <>
     <ScreenHeader title={title} onBack={close} />
@@ -128,5 +158,9 @@ export function ChoreSettings({ chore, startOnly, overview, close, refresh }: {
     {chore && !startOnly && <Text style={styles.small}>Changes apply the next time someone gets this chore.</Text>}
     <Button title={startOnly ? 'Start chore' : chore ? 'Save changes' : 'Create chore'} busy={busy} onPress={save} />
     <Button title="Cancel" secondary disabled={busy} onPress={close} />
+    {chore && !startOnly && <Button title="Delete chore" quiet disabled={busy} onPress={() => {
+      setError('');
+      setConfirmDelete(true);
+    }} />}
   </>;
 }
