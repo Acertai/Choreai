@@ -332,6 +332,11 @@ function Settings({
           <View>
             {overview.chores.map(chore => {
               const current = overview.assignments.find(turn => turn.chore_id === chore.id && !turn.completed_at);
+              const order = chore.rotation_member_ids
+                ? chore.rotation_member_ids.flatMap(id => overview.members.find(member => member.id === id) ?? [])
+                : overview.members;
+              const currentIndex = order.findIndex(member => member.id === current?.assignee_id);
+              const next = current && order.length ? order[(currentIndex + 1) % order.length] : undefined;
               return (
                 <View key={chore.id} style={local.settingsRow}>
                   <View style={[styles.row, local.choreSettingsRow]}>
@@ -339,6 +344,7 @@ function Settings({
                       <Text style={styles.cardTitle}>{chore.title}</Text>
                       {current ? <Text style={styles.small}>Assigned to {current.assignee_name}</Text>
                         : !chore.initialized ? <Text style={styles.small}>First assignee needed</Text> : null}
+                      {next && <Text style={styles.small}>Next after this turn: {next.name}</Text>}
                     </View>
                     {overview.member.is_admin && (
                       <Pressable accessibilityRole="button" accessibilityLabel={`Edit ${chore.title}`}

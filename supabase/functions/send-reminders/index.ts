@@ -6,7 +6,7 @@ type DueReceipt = Claim & { ticket_id: string; stale: boolean };
 type Target = {
   assignment_id: string;
   token: string;
-  kind: 'reminder' | 'review';
+  kind: 'reminder' | 'review' | 'approval';
   chore_title?: string;
   web_push?: Subscription;
 };
@@ -18,6 +18,7 @@ type Rpc = (name: string, parameters?: Record<string, unknown>) =>
 const notificationBody: Record<Target['kind'], string> = {
   reminder: 'Your chore is ready to complete.',
   review: 'A roommate is waiting for your vote.',
+  approval: 'A roommate approved your photo.',
 };
 
 const rejectionStatuses = new Set([400, 401, 403, 404, 405, 413, 415, 422, 429]);
@@ -89,7 +90,9 @@ async function sendOne(rpc: Rpc, fetcher: typeof fetch, claim: Claim) {
 
   const title = target.kind === 'review'
     ? `${target.chore_title ?? 'Chore'} photo ready for review`
-    : target.chore_title ?? 'Chore reminder';
+    : target.kind === 'approval'
+      ? `${target.chore_title ?? 'Chore'} photo approved`
+      : target.chore_title ?? 'Chore reminder';
   const message = { title, body: notificationBody[target.kind], kind: target.kind, assignmentId: target.assignment_id };
   if (target.web_push) {
     const result = await sendWebPush(fetcher, target.web_push, message)

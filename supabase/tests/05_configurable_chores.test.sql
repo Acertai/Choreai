@@ -125,7 +125,11 @@ begin
       assert result->>'status' = 'awaiting_approval';
     end loop;
     assert (select count(*) from household.assignments where chore_id = turn.chore_id) = 2;
-    assert not exists (select from household.due_delivery_targets(turn.first_reminder_at) where assignment_id = turn.id);
+    assert not exists (select from household.due_delivery_targets(clock_timestamp())
+      where assignment_id = turn.id and kind in ('reminder', 'review'));
+    assert (select count(*) from household.due_delivery_targets(clock_timestamp())
+      where assignment_id = turn.id and kind = 'approval' and recipient_id = a) = threshold,
+      'each approval, including the final vote, notifies only the uploader once';
   end loop;
 end $$;
 
