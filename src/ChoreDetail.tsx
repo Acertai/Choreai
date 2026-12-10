@@ -111,7 +111,7 @@ export function ChoreDetail({
     );
   }
 
-  const needsApproval = assignment.completion_mode === 'photo_with_approval';
+  const needsApproval = assignment.approvals_required !== null;
   const mine = assignment.assignee_id === memberId;
   const status = statusOf(assignment, today);
   const scheduled = assignment.status === 'scheduled';

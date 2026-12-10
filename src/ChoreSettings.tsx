@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Text } from 'react-native';
+import { Text, TextInput, View } from 'react-native';
 import { archiveChore, createChore, setFirstAssignee, updateChore } from './backend';
 import { configurationFromDraft, initialChoreDraft } from './chore-draft';
 import { ClockPicker, clockTime } from './ClockPicker';
@@ -8,15 +8,7 @@ import { RotationOrder } from './RotationSettings';
 import { Button, Card, Choices, Disclosure, Field, Notice, ScreenHeader, styles } from './ui';
 
 const completionOptions: { value: ChoreConfiguration['completion_mode']; label: string }[] = [
-  { value: 'done', label: 'Mark done' }, { value: 'photo', label: 'Photo' },
-  { value: 'done_or_photo', label: 'Mark done or photo' }, { value: 'photo_with_approval', label: 'Photo with approval' },
-];
-const timingOptions: { value: ChoreConfiguration['timing_anchor']; label: string }[] = [
-  { value: 'scheduled_date', label: 'Previous scheduled date' }, { value: 'completion_date', label: 'Previous completion date' },
-];
-const openingOptions: { value: ChoreConfiguration['opening_mode']; label: string }[] = [
-  { value: 'at_handoff', label: 'As soon as the previous person finishes' }, { value: 'on_reminder_day', label: 'On the reminder day' },
-  { value: 'at_reminder_time', label: 'At the first reminder time' },
+  { value: 'done_or_photo', label: 'Optional' }, { value: 'photo_with_approval', label: 'Mandatory' },
 ];
 
 function rotationMembers(ids: string[] | null, members: Member[]) {
@@ -103,22 +95,21 @@ export function ChoreSettings({ chore, startOnly, overview, close, refresh }: {
         <Field label="Title" value={draft.title} onChangeText={title => update({ title })} />
       </Card>
       <Card>
-        <Choices label="Completion" prefix="" options={completionOptions} selected={draft.completion_mode}
+        <Choices label="Photo" prefix="" options={completionOptions} selected={draft.completion_mode}
           onChange={completion_mode => update({ completion_mode })} />
-        {draft.completion_mode === 'photo_with_approval' && <>
-          <Field label="Approvals required" keyboardType="number-pad" value={draft.approvals_required}
+        <View style={styles.row}>
+          <Text style={[styles.label, styles.grow]}>Approvals for an uploaded photo</Text>
+          <TextInput accessibilityLabel="Approvals for an uploaded photo" keyboardType="number-pad"
+            value={draft.approvals_required} style={[styles.input, { width: 58, textAlign: 'center' }]}
             onChangeText={approvals_required => update({ approvals_required })} />
-          <Text style={styles.small}>Any other household member can review. Up to {overview.members.length - 1} can approve.</Text>
-        </>}
+        </View>
       </Card>
     </>}
     {!startOnly && (
       <Card>
         <ClockPicker title={`Remind at ${clockTime(draft.default_reminder_time)}`}
           value={draft.default_reminder_time} onChange={default_reminder_time => update({ default_reminder_time })} />
-        {Number(draft.delay_days) > 0 && (
-          <Text style={styles.small}>Reminders are delayed by {draft.delay_days} calendar {draft.delay_days === '1' ? 'day' : 'days'}.</Text>
-        )}
+        {!chore && <Text style={styles.small}>The first assignment starts at midnight the next day.</Text>}
       </Card>
     )}
     {chooseFirst && (
@@ -130,14 +121,6 @@ export function ChoreSettings({ chore, startOnly, overview, close, refresh }: {
     {!startOnly && (
       <Card>
         <Disclosure title="More options">
-          <Field label="Instructions" multiline value={draft.instructions} onChangeText={instructions => update({ instructions })} />
-          <Field label="Checklist (one item per line)" multiline value={draft.checklist} onChangeText={checklist => update({ checklist })} />
-          <Field label="Wait before the next reminder (days)" keyboardType="number-pad" value={draft.delay_days}
-            onChangeText={delay_days => update({ delay_days })} />
-          <Choices label="Count delay from" prefix="" options={timingOptions} selected={draft.timing_anchor}
-            onChange={timing_anchor => update({ timing_anchor })} />
-          <Choices label="When can the next person start?" prefix="" options={openingOptions} selected={draft.opening_mode}
-            onChange={opening_mode => update({ opening_mode })} />
           <Choices label="Rotation" prefix="" options={[
             { value: 'shared', label: 'Household lineup' }, { value: 'custom', label: 'Custom rotation' },
           ]} selected={draft.rotation_member_ids === null ? 'shared' : 'custom'} onChange={value => {
@@ -155,7 +138,7 @@ export function ChoreSettings({ chore, startOnly, overview, close, refresh }: {
       </Card>
     )}
     {error ? <Notice error message={error} /> : null}
-    {chore && !startOnly && <Text style={styles.small}>Changes apply the next time someone gets this chore.</Text>}
+    {chore && !startOnly && <Text style={styles.small}>A photo already awaiting approval keeps its current approval rule.</Text>}
     <Button title={startOnly ? 'Start chore' : chore ? 'Save changes' : 'Create chore'} busy={busy} onPress={save} />
     <Button title="Cancel" secondary disabled={busy} onPress={close} />
     {chore && !startOnly && <Button title="Delete chore" quiet disabled={busy} onPress={() => {

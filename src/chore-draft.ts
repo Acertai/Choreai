@@ -5,11 +5,12 @@ export function initialChoreDraft(chore?: ChoreConfiguration) {
     title: chore?.title ?? '',
     instructions: chore?.instructions ?? '',
     checklist: chore?.checklist.join('\n') ?? '',
-    completion_mode: chore?.completion_mode ?? 'done',
+    completion_mode: (chore?.completion_mode === 'photo' || chore?.completion_mode === 'photo_with_approval'
+      ? 'photo_with_approval' : 'done_or_photo') as ChoreConfiguration['completion_mode'],
     approvals_required: String(chore?.approvals_required ?? 1),
     timing_anchor: chore?.timing_anchor ?? 'completion_date',
-    delay_days: String(chore?.delay_days ?? 0),
-    opening_mode: chore?.opening_mode ?? 'at_handoff',
+    delay_days: String(chore?.delay_days ?? 1),
+    opening_mode: chore?.opening_mode ?? 'on_reminder_day',
     default_reminder_time: chore?.default_reminder_time ?? '07:00',
     rotation_member_ids: chore?.rotation_member_ids ?? null,
   };
@@ -25,7 +26,7 @@ export function configurationFromDraft(draft: ReturnType<typeof initialChoreDraf
     throw new Error('Choose a valid default reminder time.');
   }
   let approvals: number | null = null;
-  if (draft.completion_mode === 'photo_with_approval') {
+  if (draft.completion_mode !== 'done') {
     approvals = Number(draft.approvals_required);
     if (!/^[1-9]\d*$/.test(draft.approvals_required) || approvals >= members.length) {
       throw new Error(members.length > 1 ? `Choose between 1 and ${members.length - 1} approvals.` : 'A photo approval needs another roommate.');

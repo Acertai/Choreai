@@ -126,8 +126,10 @@ begin
 
   select id into trash_id from household.assignments where chore_id = '00000000-0000-4000-8000-000000000102' and completed_at is null;
   result := household.submit_photo(trash_id, drashya, gen_random_uuid(), jpeg, '2026-12-08 07:00-07');
-  assert result ->> 'status' = 'complete' and (result ->> 'had_photo')::boolean, 'Trash photo completes without a vote';
-  assert (select count(*) from household.review_requests) = 3, 'Trash never creates review requests';
+  assert result ->> 'status' = 'awaiting_approval' and (result ->> 'had_photo')::boolean;
+  assert (select count(*) from household.review_requests) = 6, 'Trash photos also create review requests';
+  result := household.vote((result->'proof'->>'id')::uuid, dhaivat, 'approve', '2026-12-08 07:01-07');
+  assert result->>'status' = 'complete';
   assert (select first_reminder_at from household.assignments where chore_id = '00000000-0000-4000-8000-000000000102' and completed_at is null)
     = '2026-12-11 07:00-07', 'Trash photo successor uses the actual completion date';
 end;

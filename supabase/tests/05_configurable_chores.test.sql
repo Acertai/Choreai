@@ -56,11 +56,8 @@ begin
   assert chore->>'initialized' = 'true' and chore->'rotation_member_ids' = to_jsonb(array[a, b]);
   select * into strict turn from household.assignments where chore_id = (chore->>'id')::uuid;
   result := household.assignment_json(turn, a, clock_timestamp());
-  assert result->'actions'->>'can_mark_done' = 'true' and result->'actions'->>'can_submit_photo' = 'false';
-  begin
-    perform household.submit_photo(turn.id, a, gen_random_uuid(),'/9j/2Q==');
-    assert false, 'done-only mode must refuse uploads';
-  exception when insufficient_privilege then null; end;
+  assert result->'actions'->>'can_mark_done' = 'true' and result->'actions'->>'can_submit_photo' = 'true',
+    'optional photo allows either action';
   perform set_config('request.jwt.claim.sub', b::text, true);
   begin
     perform public.chore_update(turn.chore_id, custom, 0);
@@ -73,7 +70,7 @@ begin
 
   perform set_config('request.jwt.claim.sub', a::text, true);
   chore := public.chore_update(turn.chore_id, custom || jsonb_build_object('title','Herbs','checklist', array['Basil'],
-    'completion_mode','photo','rotation_member_ids', array[d, c]), 0);
+    'completion_mode','done_or_photo','rotation_member_ids', array[d, c]), 0);
   begin
     perform public.chore_update(turn.chore_id, custom, 0);
     assert false, 'a stale admin edit cannot replace the new settings';
@@ -84,14 +81,20 @@ begin
   assert (select count(*) from household.assignments where chore_id = turn.chore_id) = 2;
   select * into strict successor from household.assignments where chore_id = turn.chore_id and completed_at is null;
   assert successor.assignee = d and successor.title = 'Herbs', 'when removed, current assignee hands off to the first new participant';
+  perform public.chore_update(turn.chore_id, custom || jsonb_build_object('title','Herbs','checklist', array['Basil'],
+    'completion_mode','photo_with_approval','approvals_required',1,'rotation_member_ids',array[d,c]),
+    (chore->>'revision')::integer);
   begin
     perform household.finish(successor.id, d);
-    assert false, 'photo-only mode must refuse a tap';
+    raise exception 'Mandatory photo must refuse Mark done';
   exception when insufficient_privilege then null; end;
   upload := gen_random_uuid();
   result := household.submit_photo(successor.id, d, upload,'/9j/2Q==');
-  assert result->>'status' = 'complete';
+  assert result->>'status' = 'awaiting_approval';
+  assert not (result->'actions'->>'can_mark_done')::boolean;
   perform household.submit_photo(successor.id, d, upload,'/9j/2Q==');
+  result := household.vote(upload, c, 'approve');
+  assert result->>'status' = 'complete';
   assert (select count(*) from household.assignments where chore_id = turn.chore_id) = 3;
   assert (select assignee = c from household.assignments where chore_id = turn.chore_id and completed_at is null);
 
@@ -100,13 +103,17 @@ begin
   perform public.chore_register_device('ExpoPushToken[MemberD]');
   perform set_config('request.jwt.claim.sub', a::text, true);
   for threshold in 1..3 loop
-    chore := public.chore_create(custom || jsonb_build_object('completion_mode','photo_with_approval','approvals_required', threshold), a);
+    chore := public.chore_create(custom || jsonb_build_object('completion_mode','done_or_photo','approvals_required', threshold), a);
     select * into strict turn from household.assignments where chore_id = (chore->>'id')::uuid;
     assert exists (select from household.due_delivery_targets(turn.first_reminder_at) where assignment_id = turn.id and kind = 'reminder');
     perform public.chore_save_preferences(turn.chore_id, null, 60, true);
     assert not exists (select from household.due_delivery_targets(turn.first_reminder_at) where assignment_id = turn.id);
     upload := gen_random_uuid();
     perform household.submit_photo(turn.id, a, upload,'/9j/2Q==');
+    begin
+      perform household.finish(turn.id, a);
+      raise exception 'Mark done cannot bypass approval on an optional photo';
+    exception when sqlstate 'PT409' then null; end;
     assert (select count(*) from household.review_requests where proof_id = upload) = 3;
     assert exists (select from household.due_delivery_targets(clock_timestamp()) where assignment_id = turn.id and kind = 'review' and recipient_id = d);
     if threshold = 3 then
@@ -232,7 +239,7 @@ declare
   previous household.assignments;
   assigned household.assignments;
 begin
-  select * into strict chore from household.chores where title = 'Sweeping' and completion_mode = 'done';
+  select * into strict chore from household.chores where title = 'Sweeping' and completion_mode = 'done_or_photo';
   update household.chores set delay_days = 2 where id = chore.id returning * into chore;
   delete from household.assignments where chore_id = chore.id;
   previous := household.new_turn(chore, a, null,'2026-12-01 09:00-07','America/Phoenix');
