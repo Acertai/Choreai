@@ -15,7 +15,7 @@ const timingOptions: { value: ChoreConfiguration['timing_anchor']; label: string
   { value: 'scheduled_date', label: 'Previous scheduled date' }, { value: 'completion_date', label: 'Previous completion date' },
 ];
 const openingOptions: { value: ChoreConfiguration['opening_mode']; label: string }[] = [
-  { value: 'at_handoff', label: 'At handoff' }, { value: 'on_reminder_day', label: 'On the reminder day' },
+  { value: 'at_handoff', label: 'As soon as the previous person finishes' }, { value: 'on_reminder_day', label: 'On the reminder day' },
   { value: 'at_reminder_time', label: 'At the first reminder time' },
 ];
 
@@ -29,7 +29,6 @@ export function ChoreSettings({ chore, startOnly, overview, close, refresh }: {
 }) {
   const [draft, setDraft] = useState(() => initialChoreDraft(chore));
   const [firstId, setFirstId] = useState('');
-  const [review, setReview] = useState<ChoreConfiguration | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const saving = useRef(false);
@@ -42,25 +41,20 @@ export function ChoreSettings({ chore, startOnly, overview, close, refresh }: {
     setDraft(current => ({ ...current, ...change }));
     setError('');
   }
-  function preview() {
-    try {
-      const settings = configurationFromDraft(draft, overview.members);
-      if (chooseFirst && !first) throw new Error('Choose the first assignee from this rotation.');
-      setReview(settings);
-      setError('');
-    } catch (failure) {
-      setError(messageOf(failure));
-    }
-  }
   async function save() {
-    if (saving.current || !review || (chooseFirst && !first)) return;
+    if (saving.current) return;
     saving.current = true;
     setBusy(true);
     setError('');
     try {
-      if (startOnly && chore && first) await setFirstAssignee(chore.id, first.id);
-      else if (chore) await updateChore(chore.id, review, chore.revision);
-      else if (first) await createChore(review, first.id);
+      if (chooseFirst && !first) throw new Error('Choose who goes first.');
+      if (startOnly && chore && first) {
+        await setFirstAssignee(chore.id, first.id);
+      } else {
+        const settings = configurationFromDraft(draft, overview.members);
+        if (chore) await updateChore(chore.id, settings, chore.revision);
+        else if (first) await createChore(settings, first.id);
+      }
       await refresh();
       close();
     } catch (failure) {
@@ -72,35 +66,11 @@ export function ChoreSettings({ chore, startOnly, overview, close, refresh }: {
     }
   }
 
-  if (review) return <>
-    <ScreenHeader title={title} onBack={() => { if (!busy) setReview(null); }} />
-    <Card>
-      <Text accessibilityRole="header" style={styles.sectionTitle}>{review.title}</Text>
-      <Text style={styles.label}>{review.rotation_member_ids === null ? 'Household lineup' : 'Custom rotation'}</Text>
-      <Text style={styles.paragraph}>{order.map(m => m.name).join(' → ')}</Text>
-      {chooseFirst && <Text style={styles.label}>First assignee: {first?.name ?? 'Choose again'}</Text>}
-      {!startOnly && <>
-        <Text style={styles.paragraph}>
-          {completionOptions.find(option => option.value === review.completion_mode)?.label}
-          {review.approvals_required !== null && ` · ${review.approvals_required} ${review.approvals_required === 1 ? 'approval' : 'approvals'}`}
-        </Text>
-        <Text style={styles.paragraph}>Default first reminder · {clockTime(review.default_reminder_time)}</Text>
-        {chore && <Text style={styles.small}>Updated rules apply to future turns.</Text>}
-      </>}
-      {error ? <Notice error message={error} /> : null}
-      <Button title={startOnly ? `Start ${chore?.title}` : chore ? 'Save changes' : 'Create chore'} busy={busy}
-        disabled={!!chooseFirst && !first} onPress={save} />
-      <Button title="Back to setup" secondary disabled={busy} onPress={() => setReview(null)} />
-    </Card>
-  </>;
-
   return <>
     <ScreenHeader title={title} onBack={close} />
     {!startOnly && <>
       <Card>
         <Field label="Title" value={draft.title} onChangeText={title => update({ title })} />
-        <Field label="Instructions" multiline value={draft.instructions} onChangeText={instructions => update({ instructions })} />
-        <Field label="Checklist (one item per line)" multiline value={draft.checklist} onChangeText={checklist => update({ checklist })} />
       </Card>
       <Card>
         <Choices label="Completion" prefix="" options={completionOptions} selected={draft.completion_mode}
@@ -112,22 +82,31 @@ export function ChoreSettings({ chore, startOnly, overview, close, refresh }: {
         </>}
       </Card>
     </>}
+    {!startOnly && (
+      <Card>
+        <ClockPicker title={`Remind at ${clockTime(draft.default_reminder_time)}`}
+          value={draft.default_reminder_time} onChange={default_reminder_time => update({ default_reminder_time })} />
+        {Number(draft.delay_days) > 0 && (
+          <Text style={styles.small}>Reminders are delayed by {draft.delay_days} calendar {draft.delay_days === '1' ? 'day' : 'days'}.</Text>
+        )}
+      </Card>
+    )}
     {chooseFirst && (
       <Card>
-        <Choices label="First assignee" options={order.map(m => ({ value: m.id, label: m.name }))}
+        <Choices label="Who goes first?" options={order.map(m => ({ value: m.id, label: m.name }))}
           selected={first?.id ?? ''} onChange={setFirstId} />
       </Card>
     )}
     {!startOnly && (
       <Card>
-        <Disclosure title="Advanced">
-          <Field label="Delay (calendar days)" keyboardType="number-pad" value={draft.delay_days}
+        <Disclosure title="More options">
+          <Field label="Instructions" multiline value={draft.instructions} onChangeText={instructions => update({ instructions })} />
+          <Field label="Checklist (one item per line)" multiline value={draft.checklist} onChangeText={checklist => update({ checklist })} />
+          <Field label="Wait before the next reminder (days)" keyboardType="number-pad" value={draft.delay_days}
             onChangeText={delay_days => update({ delay_days })} />
           <Choices label="Count delay from" prefix="" options={timingOptions} selected={draft.timing_anchor}
             onChange={timing_anchor => update({ timing_anchor })} />
-          <ClockPicker title={`Default first reminder at ${clockTime(draft.default_reminder_time)}`}
-            value={draft.default_reminder_time} onChange={default_reminder_time => update({ default_reminder_time })} />
-          <Choices label="Turn opens" prefix="" options={openingOptions} selected={draft.opening_mode}
+          <Choices label="When can the next person start?" prefix="" options={openingOptions} selected={draft.opening_mode}
             onChange={opening_mode => update({ opening_mode })} />
           <Choices label="Rotation" prefix="" options={[
             { value: 'shared', label: 'Household lineup' }, { value: 'custom', label: 'Custom rotation' },
@@ -146,7 +125,8 @@ export function ChoreSettings({ chore, startOnly, overview, close, refresh }: {
       </Card>
     )}
     {error ? <Notice error message={error} /> : null}
-    <Button title={chore && !startOnly ? 'Review changes' : 'Review setup'} onPress={preview} />
-    <Button title="Cancel" secondary onPress={close} />
+    {chore && !startOnly && <Text style={styles.small}>Changes apply the next time someone gets this chore.</Text>}
+    <Button title={startOnly ? 'Start chore' : chore ? 'Save changes' : 'Create chore'} busy={busy} onPress={save} />
+    <Button title="Cancel" secondary disabled={busy} onPress={close} />
   </>;
 }

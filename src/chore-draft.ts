@@ -8,7 +8,7 @@ export function initialChoreDraft(chore?: ChoreConfiguration) {
     completion_mode: chore?.completion_mode ?? 'done',
     approvals_required: String(chore?.approvals_required ?? 1),
     timing_anchor: chore?.timing_anchor ?? 'completion_date',
-    delay_days: String(chore?.delay_days ?? 1),
+    delay_days: String(chore?.delay_days ?? 0),
     opening_mode: chore?.opening_mode ?? 'at_handoff',
     default_reminder_time: chore?.default_reminder_time ?? '07:00',
     rotation_member_ids: chore?.rotation_member_ids ?? null,

@@ -42,7 +42,7 @@ export function ReminderSettings({
     <Disclosure title={title} compact>
       <View style={styles.row}>
         <View style={[styles.field, styles.grow]}>
-          <Text style={styles.label} aria-hidden>First reminder</Text>
+          <Text style={styles.label} aria-hidden>Remind me at</Text>
           <ClockPicker title={`First reminder at ${clockTime(firstTime)}`} buttonTitle={clockTime(firstTime)}
             value={firstTime} disabled={busy} onChange={(preferred_time) => update({ preferred_time, uses_default_time: false })} />
         </View>
@@ -57,7 +57,7 @@ export function ReminderSettings({
           onPress={() => update({ uses_default_time: true, preferred_time: defaultTime })} />
       )}
       <View style={styles.row}>
-        <Text style={[styles.label, styles.grow]}>Mute {title} reminders</Text>
+        <Text style={[styles.label, styles.grow]}>Mute reminders</Text>
         <Switch accessibilityLabel={`Mute ${title} reminders`} value={current.muted} disabled={busy}
           onValueChange={(muted) => update({ muted })} />
       </View>

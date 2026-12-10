@@ -12,6 +12,8 @@ test('an admin can prepare a named chore with an ordered checklist and a custom 
   const settings = configurationFromDraft(draft, members);
   assert.equal(settings.title, 'Porch');
   assert.equal(settings.default_reminder_time, '07:00');
+  assert.equal(settings.delay_days, 0);
+  assert.equal(settings.opening_mode, 'at_handoff');
   assert.equal(settings.instructions, 'Sweep the porch.');
   assert.deepEqual(settings.checklist, ['Steps', 'Rail']);
   assert.deepEqual(settings.rotation_member_ids, ['c', 'a']);

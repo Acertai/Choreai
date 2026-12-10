@@ -168,7 +168,7 @@ export function ChoreDetail({
       <Card>
         <Text style={styles.cardTitle}>{mine ? 'Assigned to you' : 'Assigned to ' + assignment.assignee_name}</Text>
         {scheduled ? (
-          <Text style={styles.paragraph}>Opens {openingDate}{openingTime === '12:00 AM' ? '' : ` at ${openingTime}`}</Text>
+          <Text style={styles.paragraph}>{mine ? 'You can start' : 'Starts'} {openingDate}{openingTime === '12:00 AM' ? '' : ` at ${openingTime}`}</Text>
         ) : !assignment.completed_at && status !== 'Open' ? <Text style={styles.small}>{status}</Text> : null}
         {awaitingReview && <Text style={styles.paragraph}>{assignment.approvals_required} {assignment.approvals_required === 1 ? 'approval completes' : 'approvals complete'} this turn. Reminders pause during review.</Text>}
         {needsPhoto && (
@@ -178,7 +178,7 @@ export function ChoreDetail({
           </Text>
         )}
         {!assignment.completed_at && !awaitingReview && (
-          <Text style={styles.small}>Reminder at {householdTime(assignment.first_reminder_at, timeZone, !reminderIsOpeningDay)}</Text>
+          <Text style={styles.small}>Remind at {householdTime(assignment.first_reminder_at, timeZone, !reminderIsOpeningDay)}</Text>
         )}
         {assignment.completed_at && <Text style={styles.small}>Completed {householdTime(assignment.completed_at, timeZone, true)}</Text>}
       </Card>
