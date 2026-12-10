@@ -109,7 +109,7 @@ export function ChoreSettings({ chore, startOnly, overview, close, refresh }: {
       <Card>
         <ClockPicker title={`Remind at ${clockTime(draft.default_reminder_time)}`}
           value={draft.default_reminder_time} onChange={default_reminder_time => update({ default_reminder_time })} />
-        {!chore && <Text style={styles.small}>The first assignment starts at midnight the next day.</Text>}
+        {!chore && <Text style={styles.small}>The first person can start right away. The reminder is scheduled for the next day.</Text>}
       </Card>
     )}
     {chooseFirst && (
