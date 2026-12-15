@@ -23,6 +23,7 @@ import {
   disableReminders, enableReminders, remindersEnabled, syncReminderToken, watchReminderTaps,
 } from './src/native-notifications';
 import { Button, Card, Disclosure, Field, Icon, Notice, colors, styles, type IconName } from './src/ui';
+import { Analytics } from '@vercel/analytics/react';
 
 type Tab = 'Today' | 'History' | 'Settings';
 
@@ -647,6 +648,7 @@ export default function App() {
           </KeyboardAvoidingView>
         </SafeAreaView>
       </View>
+      {Platform.OS === 'web' && <Analytics />}
     </SafeAreaProvider>
   );
 }
